@@ -1,0 +1,56 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: async-file-processor
+
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 9MB
+      max-request-size: 10MB
+
+app:
+  processing:
+    max-retries: 2
+  cors:
+    allowed-origin: ${APP_CORS_ALLOWED_ORIGIN:http://localhost:4200}
+  s3:
+    bucket: async-file-processor-local
+
+  dynamodb:
+    table-name: jobs
+
+  local-processing:
+    event-endpoint: http://localhost:9001/events
+
+aws:
+  region: eu-central-1
+
+  dynamodb:
+    endpoint: http://localhost:8000
+
+  s3:
+    endpoint: http://localhost:9090
+
+logging:
+  level:
+    root: INFO
+    com.aig.fileprocessor: DEBUG
+    software.amazon.awssdk: DEBUG
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - info
+
+springdoc:
+  api-docs:
+    path: /api-docs
+
+  swagger-ui:
+    path: /swagger-ui.html

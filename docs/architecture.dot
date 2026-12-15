@@ -1,0 +1,235 @@
+digraph FileProcessingArchitecture {
+  graph [
+    rankdir=TB
+    bgcolor="#f8fafc"
+    pad=0.35
+    nodesep=0.55
+    ranksep=0.75
+    splines=polyline
+    compound=true
+    newrank=true
+    fontname="Arial"
+    fontsize=24
+    labelloc="t"
+    label="Asynchronous File Processing System\nUpload a file, process it asynchronously, and retrieve results"
+  ];
+
+  node [shape=plain, fontname="Arial"];
+  edge [
+    fontname="Arial"
+    fontsize=10
+    color="#334155"
+    fontcolor="#1e293b"
+    penwidth=1.6
+    arrowsize=0.8
+  ];
+
+  subgraph cluster_client {
+    label="CLIENT"
+    style="rounded,filled"
+    color="#bfdbfe"
+    fillcolor="#eff6ff"
+    fontname="Arial"
+    fontsize=14
+    fontcolor="#1e3a8a"
+
+    browser [label=<
+      <TABLE BORDER="1" COLOR="#93c5fd" CELLBORDER="0" CELLSPACING="0" CELLPADDING="10" BGCOLOR="#ffffff">
+        <TR>
+          <TD BGCOLOR="#2563eb"><FONT COLOR="#ffffff" POINT-SIZE="17"><B>WEB</B></FONT></TD>
+          <TD ALIGN="LEFT"><B>Web browser</B><BR/><FONT POINT-SIZE="10">Upload files and poll job status</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+  }
+
+  subgraph cluster_aws {
+    label="TERRAFORM-MANAGED AWS RESOURCES"
+    style="rounded,filled"
+    color="#94a3b8"
+    fillcolor="#f1f5f9"
+    fontname="Arial"
+    fontsize=14
+    fontcolor="#0f172a"
+
+    aws_brand [label=<
+      <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="3">
+        <TR><TD WIDTH="110" HEIGHT="66"><IMG SRC="docs/assets/aws-logo.png"/></TD></TR>
+      </TABLE>
+    >];
+
+    gateway [label=<
+      <TABLE BORDER="1" COLOR="#a78bfa" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/api-gateway.png"/></TD>
+          <TD ALIGN="LEFT"><B>Amazon API Gateway</B><BR/><FONT POINT-SIZE="10">Optional HTTP API proxy to shared ALB</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    ecr [label=<
+      <TABLE BORDER="1" COLOR="#7c3aed" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/ecr.png"/></TD>
+          <TD ALIGN="LEFT"><B>API ECR</B><BR/><FONT POINT-SIZE="10">Immutable API images</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    ui_ecr [label=<
+      <TABLE BORDER="1" COLOR="#7c3aed" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/ecr.png"/></TD>
+          <TD ALIGN="LEFT"><B>UI ECR</B><BR/><FONT POINT-SIZE="10">Immutable Angular SSR images</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    alb [label=<
+      <TABLE BORDER="1" COLOR="#0ea5e9" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/alb.png"/></TD>
+          <TD ALIGN="LEFT"><B>Shared HTTPS ALB</B><BR/><FONT POINT-SIZE="10">UI default route; API paths to Spring</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    api_service [label=<
+      <TABLE BORDER="1" COLOR="#fbbf24" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/ecs.png"/></TD>
+          <TD><IMG SRC="docs/assets/spring-boot.png"/></TD>
+          <TD ALIGN="LEFT"><B>Spring Boot API</B><BR/><FONT POINT-SIZE="10">ECS Fargate service</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    ui_service [label=<
+      <TABLE BORDER="1" COLOR="#fbbf24" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/ecs.png"/></TD>
+          <TD ALIGN="LEFT"><B>Angular SSR UI</B><BR/><FONT POINT-SIZE="10">Node.js ECS Fargate service</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    jobs [label=<
+      <TABLE BORDER="1" COLOR="#60a5fa" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/dynamodb.png"/></TD>
+          <TD ALIGN="LEFT"><B>Amazon DynamoDB</B><BR/><FONT POINT-SIZE="10">Jobs table | strongly consistent reads</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    bucket [label=<
+      <TABLE BORDER="1" COLOR="#4ade80" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/s3.png"/></TD>
+          <TD ALIGN="LEFT"><B>Amazon S3</B><BR/><FONT POINT-SIZE="10">Private uploads bucket</FONT><BR/><FONT POINT-SIZE="9">{jobId}/{filename}</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    processor [label=<
+      <TABLE BORDER="1" COLOR="#fb923c" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/lambda.png"/></TD>
+          <TD ALIGN="LEFT"><B>Processor Lambda</B><BR/><FONT POINT-SIZE="10">Conditional claim and lease</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    failure_queue [label=<
+      <TABLE BORDER="1" COLOR="#f472b6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/sqs.png"/></TD>
+          <TD ALIGN="LEFT"><B>Failure destination</B><BR/><FONT POINT-SIZE="10">After async retries are exhausted</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    failure_handler [label=<
+      <TABLE BORDER="1" COLOR="#fb923c" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/lambda.png"/></TD>
+          <TD ALIGN="LEFT"><B>DLQ failure handler</B><BR/><FONT POINT-SIZE="10">Marks eligible job FAILED</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    handler_dlq [label=<
+      <TABLE BORDER="1" COLOR="#f472b6" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/sqs.png"/></TD>
+          <TD ALIGN="LEFT"><B>Failure-handler DLQ</B><BR/><FONT POINT-SIZE="10">After five failed receives</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    alarms [label=<
+      <TABLE BORDER="1" COLOR="#64748b" CELLBORDER="0" CELLSPACING="0" CELLPADDING="9" BGCOLOR="#ffffff">
+        <TR>
+          <TD><IMG SRC="docs/assets/aws/cloudwatch-alarm.png"/></TD>
+          <TD ALIGN="LEFT"><B>CloudWatch alarms</B><BR/><FONT POINT-SIZE="10">Lambda errors and failure-queue depth</FONT><BR/><FONT POINT-SIZE="9">SNS notifications optional</FONT></TD>
+        </TR>
+      </TABLE>
+    >];
+
+    { rank=same; jobs; bucket; }
+    { rank=same; aws_brand; gateway; ecr; ui_ecr; }
+    { rank=same; alb; api_service; ui_service; }
+    { rank=same; processor; failure_queue; failure_handler; handler_dlq; }
+  }
+
+  browser -> gateway [label="Optional API access"];
+  browser -> alb [label="HTTPS UI and same-origin API", style=dashed];
+  gateway -> alb [label="HTTPS proxy to API paths"];
+  ecr -> api_service [label="Deploy immutable image", style=dashed];
+  ui_ecr -> ui_service [label="Deploy immutable image", style=dashed];
+  alb -> api_service [label="API paths to private task"];
+  alb -> ui_service [label="Default UI route"];
+  api_service -> jobs [
+    label="2. Create PENDING job\nGET current status/result"
+    dir=both
+  ];
+
+  api_service -> bucket [label="3. PutObject"];
+  bucket -> processor [label="4. S3 ObjectCreated"];
+  processor -> jobs [label="5. Claim; write status/result"];
+  processor -> failure_queue [label="On exhausted retries"];
+  failure_queue -> failure_handler [label="SQS event source"];
+  failure_queue -> handler_dlq [label="After five handler receives", style=dashed];
+  failure_handler -> jobs [label="Update eligible job"];
+  processor -> alarms [style=dotted, arrowhead=none];
+  failure_handler -> alarms [style=dotted, arrowhead=none];
+  failure_queue -> alarms [style=dotted, arrowhead=none];
+  handler_dlq -> alarms [style=dotted, arrowhead=none];
+
+  subgraph cluster_summary {
+    rank=sink
+    label="PROCESSING AND JOB LIFECYCLE"
+    style="rounded,filled"
+    color="#cbd5e1"
+    fillcolor="#ffffff"
+    fontname="Arial"
+    fontsize=12
+    fontcolor="#0f172a"
+
+    summary [label=<
+      <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="10" CELLPADDING="8">
+        <TR>
+          <TD BGCOLOR="#eff6ff"><B>Formats</B><BR/>CSV | JSON Lines | text</TD>
+          <TD BGCOLOR="#f0fdf4"><B>Job states</B><BR/>PENDING | PROCESSING | DONE | FAILED</TD>
+          <TD BGCOLOR="#fff7ed"><B>Upload guards</B><BR/>API: 9 MiB | Lambda: 10 MiB</TD>
+          <TD BGCOLOR="#eff6ff"><B>Deployment</B><BR/>UI and API: ECS | Worker: Lambda</TD>
+          <TD BGCOLOR="#f0fdf4"><B>Monitoring</B><BR/>CloudWatch alarms | SNS optional</TD>
+          <TD BGCOLOR="#fef2f2"><B>Not configured</B><BR/>API authentication, WAF, rate limiting</TD>
+        </TR>
+      </TABLE>
+    >];
+  }
+
+  { rank=sink; summary; }
+  alarms -> summary [style=invis, weight=100];
+}

@@ -1,0 +1,2 @@
+Async file processing keeps uploads responsive.
+Sample text includes words, punctuation, and numbers.

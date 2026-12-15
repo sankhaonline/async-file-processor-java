@@ -1,0 +1,73 @@
+package com.aig.fileprocessor.exception;
+
+import com.aig.fileprocessor.dto.ErrorResponse;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+
+import java.time.Instant;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(JobNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ErrorResponse handleNotFound(
+            JobNotFoundException ex) {
+
+        return new ErrorResponse(
+                Instant.now(),
+                404,
+                ex.getMessage()
+        );
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ErrorResponse handleBadRequest(
+            IllegalArgumentException ex) {
+
+        return new ErrorResponse(
+                Instant.now(),
+                400,
+                ex.getMessage()
+        );
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ErrorResponse handleMissingParameter(
+            MissingServletRequestParameterException ex) {
+
+        return new ErrorResponse(
+                Instant.now(),
+                400,
+                "Missing required parameter: " + ex.getParameterName()
+        );
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public ErrorResponse handleUploadTooLarge(
+            MaxUploadSizeExceededException ex) {
+
+        return new ErrorResponse(
+                Instant.now(),
+                413,
+                "File exceeds the maximum upload size"
+        );
+    }
+
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public ErrorResponse handleGeneral(
+            Exception ex) {
+
+        return new ErrorResponse(
+                Instant.now(),
+                500,
+                "An unexpected error occurred"
+        );
+    }
+}

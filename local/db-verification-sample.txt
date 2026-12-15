@@ -1,0 +1,2 @@
+Local database verification sample.
+This file is used to confirm that an upload creates a job in DynamoDB Local.

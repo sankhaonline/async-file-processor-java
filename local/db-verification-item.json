@@ -1,0 +1,37 @@
+{
+  "Item": {
+    "fileSizeBytes": {
+      "N": "115"
+    },
+    "resultJson": {
+      "S": "{\"fileType\":\"TEXT\",\"metrics\":{\"topTokens\":{\"a\":1,\"in\":1,\"upload\":1,\"this\":1,\"local\":2},\"wordCount\":19}}"
+    },
+    "createdAt": {
+      "S": "2026-12-15T17:12:21.934596100Z"
+    },
+    "jobId": {
+      "S": "0c09578a-a0ba-4ea5-b4e3-31a157611094"
+    },
+    "fileName": {
+      "S": "db-verification-sample.txt"
+    },
+    "retryCount": {
+      "N": "1"
+    },
+    "SK": {
+      "S": "METADATA"
+    },
+    "correlationId": {
+      "S": "7ab7567b-7c73-4805-a98a-d1b4f8ae2582"
+    },
+    "PK": {
+      "S": "JOB#0c09578a-a0ba-4ea5-b4e3-31a157611094"
+    },
+    "status": {
+      "S": "DONE"
+    },
+    "updatedAt": {
+      "S": "2026-12-15T17:12:22.198082300Z"
+    }
+  }
+}

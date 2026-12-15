@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+
+    <appender name="JSON"
+              class="ch.qos.logback.core.ConsoleAppender">
+
+        <encoder
+                class="net.logstash.logback.encoder.LogstashEncoder" />
+
+    </appender>
+
+    <logger name="com.aig.fileprocessor"
+            level="INFO" />
+
+    <logger name="software.amazon.awssdk"
+            level="WARN" />
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+    </root>
+
+</configuration>

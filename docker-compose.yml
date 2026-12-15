@@ -1,0 +1,20 @@
+name: async-file-processor-local
+
+services:
+  s3mock:
+    image: adobe/s3mock:latest
+    container_name: fileprocessor-s3mock
+    ports:
+      - "9090:9090"
+
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    container_name: fileprocessor-dynamodb-local
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath ."
+    working_dir: /home/dynamodblocal
+    ports:
+      - "8000:8000"
+
+networks:
+  default:
+    name: async-file-processor-local

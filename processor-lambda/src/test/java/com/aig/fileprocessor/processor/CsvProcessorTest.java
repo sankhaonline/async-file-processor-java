@@ -1,0 +1,38 @@
+package com.aig.fileprocessor.processor;
+
+import com.aig.fileprocessor.model.FileProcessingResult;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class CsvProcessorTest {
+
+    @Test
+    void countsNonFiniteAmountsAsInvalidWithoutAffectingAggregates() {
+        FileProcessingResult result =
+                new CsvProcessor().process(
+                        "amount\n10\nNaN\nInfinity\n");
+
+        assertEquals(3L, result.getMetrics().get("rowCount"));
+        assertEquals(1L, result.getMetrics().get("validRows"));
+        assertEquals(2L, result.getMetrics().get("invalidRows"));
+        assertEquals(10.0, result.getMetrics().get("sum"));
+        assertEquals(10.0, result.getMetrics().get("average"));
+    }
+
+    @Test
+    void countsRowsWithInconsistentColumnCountsAsInvalid() {
+        FileProcessingResult result =
+                new CsvProcessor().process(
+                        "amount,description\n"
+                                + "10,valid\n"
+                                + "20\n"
+                                + "30,extra,unexpected\n");
+
+        assertEquals(3L, result.getMetrics().get("rowCount"));
+        assertEquals(1L, result.getMetrics().get("validRows"));
+        assertEquals(2L, result.getMetrics().get("invalidRows"));
+        assertEquals(10.0, result.getMetrics().get("sum"));
+        assertEquals(10.0, result.getMetrics().get("average"));
+    }
+}

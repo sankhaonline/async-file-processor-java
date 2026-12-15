@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+
+    <springProperty
+            scope="context"
+            name="applicationName"
+            source="spring.application.name"
+            defaultValue="async-file-processor"/>
+
+    <!-- Console Appender -->
+
+    <appender name="CONSOLE"
+              class="ch.qos.logback.core.ConsoleAppender">
+
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+
+    </appender>
+
+    <!-- Local Profile -->
+
+    <springProfile name="local">
+
+        <logger name="com.aig.fileprocessor"
+                level="DEBUG"/>
+
+        <logger name="software.amazon.awssdk"
+                level="DEBUG"/>
+
+    </springProfile>
+
+    <!-- Non-local Profiles -->
+
+    <springProfile name="!local">
+
+        <logger name="com.aig.fileprocessor"
+                level="INFO"/>
+
+        <logger name="software.amazon.awssdk"
+                level="WARN"/>
+
+    </springProfile>
+
+    <!-- Root Logger -->
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>
