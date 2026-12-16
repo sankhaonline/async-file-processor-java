@@ -318,6 +318,8 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 
 The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions runs build/test, Dependency-Check with a CVSS 7.0 failure threshold, Terraform validation, and Trivy image scans. Configure the optional `NVD_API_KEY` Actions secret to reduce NVD feed update latency and rate limiting; without it the dependency scan still runs but may be slow. Fixable HIGH/CRITICAL image findings fail CI; a second non-blocking scan logs all HIGH/CRITICAL findings, including unfixed ones, for review. Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
 
+The Java API's catch-all exception handler currently returns a generic 500 without logging the exception. This avoids returning internal details, but unhandled API failures may lack useful server-side diagnostics; add correlation-ID-linked error logging before production use. Both backends also persist exception messages as job `errorMessage` values and return them through job-status lookups. That is useful for the reference UI, but may expose provider or implementation details; a public deployment should return client-safe error codes/messages and keep detailed causes in correlated server-side logs.
+
 ## 13. Cost controls
 
 ### Decisions
