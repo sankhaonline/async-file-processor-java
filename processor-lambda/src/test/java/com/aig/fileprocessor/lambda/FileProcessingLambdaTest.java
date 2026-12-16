@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -23,6 +24,46 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FileProcessingLambdaTest {
+
+    @Test
+    void malformedObjectKeyErrorDoesNotExposeTheKey() {
+        String objectKey = "untrusted-name.csv";
+        S3EventNotification.S3Entity s3Entity =
+                new S3EventNotification.S3Entity(
+                        "1.0",
+                        new S3EventNotification.S3BucketEntity(
+                                "bucket",
+                                null,
+                                "arn:aws:s3:::bucket"),
+                        new S3EventNotification.S3ObjectEntity(
+                                objectKey,
+                                4L,
+                                "etag",
+                                "version",
+                                "sequencer"),
+                        "configuration");
+        S3EventNotification.S3EventNotificationRecord record =
+                new S3EventNotification.S3EventNotificationRecord(
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        s3Entity,
+                        null);
+        FileProcessingLambda lambda = new FileProcessingLambda(
+                mock(S3FileService.class),
+                mock(JobStatusService.class),
+                mock(FileProcessorFactory.class));
+
+        var exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> lambda.handleRequest(new S3Event(List.of(record)), null));
+
+        assertEquals("Invalid object key", exception.getMessage());
+    }
 
     @Test
     void processesRemainingRecordsWhenOneRecordFails() {

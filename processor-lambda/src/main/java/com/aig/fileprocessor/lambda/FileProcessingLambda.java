@@ -120,10 +120,9 @@ public class FileProcessingLambda
                     correlationId);
 
             LOGGER.info(
-                    "Processing request started. jobId={}, bucket={}, objectKey={}",
+                    "Processing request started. jobId={}, bucket={}",
                     jobId,
-                    bucketName,
-                    objectKey
+                    bucketName
             );
 
             ProcessingClaimResult claimResult =
@@ -238,8 +237,7 @@ public class FileProcessingLambda
         if (parts.length < 2) {
 
             throw new IllegalArgumentException(
-                    "Invalid object key: "
-                            + objectKey);
+                    "Invalid object key");
         }
 
         return parts[0];

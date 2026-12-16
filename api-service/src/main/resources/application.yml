@@ -30,8 +30,8 @@ aws:
 logging:
   level:
     root: INFO
-    com.aig.fileprocessor: DEBUG
-    software.amazon.awssdk: INFO
+    com.aig.fileprocessor: INFO
+    software.amazon.awssdk: WARN
 
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level [%X{correlationId}] %logger{36} - %msg%n"
@@ -46,9 +46,11 @@ management:
 
 springdoc:
   api-docs:
+    enabled: false
     path: /api-docs
 
   swagger-ui:
+    enabled: false
     path: /swagger-ui.html
     operations-sorter: method
     tags-sorter: alpha

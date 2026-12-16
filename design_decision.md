@@ -200,7 +200,7 @@ A Layer adds a fourth Maven module, a ZIP assembly, and version coordination. La
 
 ### Decision
 
-Spring Boot and Angular SSR run as separate ECS Fargate services. Tasks run in private subnets. ECS pulls images from immutable, scan-on-push ECR repositories whose lifecycle policy retains the latest ten images.
+Spring Boot and Angular SSR run as separate ECS Fargate services. Tasks run in private subnets. ECS pulls images from immutable, scan-on-push ECR repositories without automatic expiration; this avoids deleting images still referenced by active or rollback task definitions, but requires manual cleanup to control storage costs.
 
 ### Rationale
 
@@ -300,6 +300,7 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 
 - Each Lambda has a separate IAM role and narrow service permissions.
 - The ECS API task role is separate from the ECS execution role.
+- ECS API/UI containers run as non-root with read-only root filesystems; each task has an ephemeral writable `/tmp` scratch volume for runtime temporary files.
 - S3 public access is blocked.
 - ECR tags are immutable and scan-on-push is enabled.
 - CloudWatch log retention is 14 days.
@@ -307,13 +308,15 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 - The ALB writes access logs to an encrypted private S3 bucket retained for 30 days.
 - The uploads bucket permits TLS-only access.
 - SNS notifications are optional and use an existing topic rather than provisioning one.
-- Structured logs use correlation IDs where available.
+- Incoming `X-Correlation-Id` values are trimmed and accepted only when they contain 1–128 ASCII letters, digits, periods, underscores, or hyphens; other values are replaced with a generated UUID before being echoed or logged. This bounds and sanitizes a client-controlled diagnostic field, at the cost of not preserving arbitrary upstream trace identifiers.
+- Production application logging is INFO and AWS SDK logging is WARN; local profile logging is DEBUG.
+- Swagger and OpenAPI are disabled by default and enabled only in the local profile. The public ALB also returns 404 for documentation routes as defense in depth, including API-only deployments.
 - API and UI responses include baseline security headers; CSP is limited to `frame-ancestors 'none'` to avoid breaking Angular SSR scripts. HSTS is sent by the HTTPS-facing production path.
-- Upload filenames and S3 object keys are not written to Java application logs; job IDs remain the diagnostic correlation key.
+- Java application log messages use job IDs rather than upload filenames or S3 object keys.
 
 ### Known gaps
 
-The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions now runs build/test, dependency checks, Terraform validation, and high/critical container-image vulnerability scans; Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
+The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions runs build/test, Dependency-Check with a CVSS 7.0 failure threshold, Terraform validation, and Trivy image scans. Configure the optional `NVD_API_KEY` Actions secret to reduce NVD feed update latency and rate limiting; without it the dependency scan still runs but may be slow. Fixable HIGH/CRITICAL image findings fail CI; a second non-blocking scan logs all HIGH/CRITICAL findings, including unfixed ones, for review. Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
 
 ## 13. Cost controls
 
@@ -324,14 +327,20 @@ The reference deployment has no end-user authentication/authorization, WAF, requ
 - One Fargate task is used per enabled service.
 - One NAT gateway is used for the entire environment.
 - Log retention is capped at 14 days.
-- ECR retains the latest ten images.
+- ECR uses immutable tags and scan-on-push without automatic image expiration. Keeping tagged images avoids expiring an image still referenced by an active or rollback ECS task definition; operators must prune only after the rollback window, so ECR storage can grow.
 - CloudWatch alarms do not require SNS; API and processor roots accept an existing same-region topic for notifications.
 - Processor and failure-handler Lambdas have reserved concurrency defaults of five and two.
 - The jobs table has DynamoDB deletion protection enabled by default; disable it only for an intentional disposable-stack teardown.
 - ALB logs expire after 30 days.
+- The ALB log bucket is not force-emptied by default during Terraform destroy; an explicit opt-in is required to delete retained logs early.
+- The optional account-wide monthly AWS Budget is disabled by default; enable it once per account with an owner-selected threshold and notification address.
 - The Node API and Angular/Java images run as non-root users.
 
 ### Trade-offs
+
+The account-wide budget sends actual-spend notifications at 80% and 100% and a forecast notification at 100%. It does not stop or cap AWS charges, and its notification email is stored in bootstrap Terraform state.
+
+ECR repositories and the uploads bucket also require explicit destructive opt-ins during teardown. `ecr_force_delete` removes all images, and `uploads_force_destroy` removes current and noncurrent object versions; both default to `false` to protect deployment and user data. The opt-in makes disposable-stack cleanup easier but permanently deletes retained artifacts/data.
 
 ALB, Fargate, NAT, and public IPv4 charges continue while provisioned, even at low request volume. Enabling the API/UI is therefore an explicit deployment decision, and test environments should be destroyed when not needed.
 
@@ -497,7 +506,7 @@ Those controls depend on the intended audience, threat model, abuse budget, and 
 
 ### What does CI/CD validate today?
 
-GitHub Actions runs tests/builds, OWASP dependency checking, Terraform formatting and validation for all four roots, and Trivy high/critical image scans. Workflow actions and Docker base images are pinned to immutable commit/image digests; Dependabot monitors Maven, Docker, GitHub Actions, and each Terraform root for updates. Terraform is not yet scanned with an IaC security policy tool: add that after establishing reviewed findings and exceptions for intentional public ingress and egress. A production deployment pipeline should additionally add AWS credentials with least privilege, environment approvals, Terraform plan review, artifact provenance, immutable release promotion, smoke tests, and automated rollback.
+GitHub Actions runs tests/builds, OWASP Dependency-Check with a CVSS 7.0 failure threshold, Terraform formatting and validation for all four roots, and Trivy image scans. The optional `NVD_API_KEY` Actions secret reduces dependency-check feed update latency and rate limiting; the scan still runs without it, but may be slow. Fixable HIGH/CRITICAL image findings fail CI; a second non-blocking scan logs all HIGH/CRITICAL findings, including unfixed ones, for review. Workflow actions and Docker base images are pinned to immutable commit/image digests; Dependabot monitors Maven, Docker, GitHub Actions, and each Terraform root for updates. Terraform is not yet scanned with an IaC security policy tool: add that after establishing reviewed findings and exceptions for intentional public ingress and egress. A production deployment pipeline should additionally add AWS credentials with least privilege, environment approvals, Terraform plan review, artifact provenance, immutable release promotion, smoke tests, and automated rollback.
 
 ## Revisit triggers
 

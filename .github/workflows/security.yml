@@ -32,10 +32,20 @@ jobs:
             terraform -chdir="infrastructure/terraform/$root" validate
           done
       - name: Dependency vulnerability check
-        run: mvn --batch-mode --no-transfer-progress org.owasp:dependency-check-maven:12.1.0:check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn --batch-mode --no-transfer-progress org.owasp:dependency-check-maven:12.1.0:check -DfailBuildOnCVSS=7 -DnvdApiKey="${NVD_API_KEY:-}"
       - name: Build API image
         run: docker build -f api-service/Dockerfile -t fileprocessor-java-api:ci .
-      - name: Scan API image
+      - name: Report all HIGH and CRITICAL API image findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fileprocessor-java-api:ci
+          format: table
+          exit-code: '0'
+          ignore-unfixed: false
+          severity: HIGH,CRITICAL
+      - name: Gate fixable HIGH and CRITICAL API image findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fileprocessor-java-api:ci

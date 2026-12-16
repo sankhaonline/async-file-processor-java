@@ -10,6 +10,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Component
 public class CorrelationIdFilter
@@ -17,6 +18,8 @@ public class CorrelationIdFilter
 
     public static final String HEADER =
             "X-Correlation-Id";
+    private static final Pattern VALID_CORRELATION_ID =
+            Pattern.compile("[A-Za-z0-9._-]{1,128}");
 
     @Override
     protected void doFilterInternal(
@@ -27,33 +30,29 @@ public class CorrelationIdFilter
             IOException {
 
         String correlationId =
-                request.getHeader(HEADER);
-
-        if (correlationId == null ||
-                correlationId.isBlank()) {
-
-            correlationId =
-                    UUID.randomUUID()
-                            .toString();
-        }
+                resolveCorrelationId(request.getHeader(HEADER));
 
         MDC.put(
                 "correlationId",
                 correlationId);
 
-        response.setHeader(
-                HEADER,
-                correlationId);
-
         try {
-
+            response.setHeader(HEADER, correlationId);
             filterChain.doFilter(
                     request,
                     response);
 
         } finally {
-
-            MDC.clear();
+            MDC.remove("correlationId");
         }
+    }
+
+    static String resolveCorrelationId(String suppliedValue) {
+        String candidate = suppliedValue == null
+                ? ""
+                : suppliedValue.trim();
+        return VALID_CORRELATION_ID.matcher(candidate).matches()
+                ? candidate
+                : UUID.randomUUID().toString();
     }
 }

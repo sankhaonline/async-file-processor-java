@@ -176,7 +176,7 @@ mvn -f api-service\pom.xml spring-boot:run '-Dspring-boot.run.profiles=local'
 ```
 
 The API listens on `http://localhost:8080`.
-The `local` Spring profile supplies the local S3 bucket and DynamoDB table. Other profiles require `APP_S3_BUCKET` and `APP_DYNAMODB_TABLE_NAME`; the API fails during startup if either value is missing.
+The `local` Spring profile supplies the local S3 bucket and DynamoDB table and enables Swagger/OpenAPI. Other profiles require `APP_S3_BUCKET` and `APP_DYNAMODB_TABLE_NAME`; the API fails during startup if either value is missing. Production logging is INFO for application code and WARN for the AWS SDK.
 
 ### Step 5: Start the Angular UI
 
