@@ -53,6 +53,25 @@ class DlqFailureLambdaTest {
     }
 
     @Test
+    void rejectsMessagesWithAnEmptyS3RecordsArray() {
+        DynamoJobRepository repository = mock(DynamoJobRepository.class);
+        SQSEvent.SQSMessage message = new SQSEvent.SQSMessage();
+        message.setMessageId("message-empty-records");
+        message.setBody("""
+                {
+                  "requestPayload": {"Records": []},
+                  "responseContext": {"functionError": "Unhandled"}
+                }
+                """);
+        SQSEvent event = new SQSEvent();
+        event.setRecords(List.of(message));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new DlqFailureLambda(repository).handleRequest(event, null));
+    }
+
+    @Test
     void marksTheJobFailedFromAnAsyncFailureDestinationMessage() {
         DynamoJobRepository repository = mock(DynamoJobRepository.class);
         when(repository.markFailedAfterRetries(

@@ -63,7 +63,7 @@ public class DlqFailureLambda
 
         JsonNode requestPayload = failureRecord.path("requestPayload");
         JsonNode records = requestPayload.path("Records");
-        if (!records.isArray()) {
+        if (!records.isArray() || records.isEmpty()) {
             records = requestPayload.path("records");
         }
         if (!records.isArray()) {

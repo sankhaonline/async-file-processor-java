@@ -70,7 +70,9 @@ The API validates the multipart upload and writes the file to an S3 bucket. The 
 
 ### Trade-offs
 
-The selected direct-upload path is easy to implement and validate, but the API and its memory/connection bandwidth are on the upload path. The supported file limit is therefore intentionally small: 9 MiB user validation against a 10 MiB multipart/request ceiling. S3 expires current objects after the configured retention period (30 days by default), removes noncurrent versions after seven days, and aborts incomplete multipart uploads after seven days. The upload bucket also rejects requests that do not use TLS.
+The selected direct-upload path is easy to implement and validate, but the API and its memory/connection bandwidth are on the upload path. The supported file limit is therefore intentionally small: 9 MiB user validation against a 10 MiB multipart/request ceiling. S3 expires current objects after the configured retention period (30 days by default), removes noncurrent versions after seven days, cleans up expired delete markers, and aborts incomplete multipart uploads after seven days. A version that remains current until expiration can therefore be retained for roughly 37 days, plus S3 lifecycle processing delay; DynamoDB's 30-day TTL is asynchronous and is not an exact match for physical S3 deletion. The upload bucket also rejects requests that do not use TLS.
+
+The non-local API profile requires `APP_S3_BUCKET` and `APP_DYNAMODB_TABLE_NAME`; local resource names are supplied only by `application-local.yml`. Missing production resource configuration therefore fails startup instead of falling back to development resources.
 
 ## 2. Use DynamoDB for job state and idempotency
 
@@ -78,7 +80,7 @@ The selected direct-upload path is easy to implement and validate, but the API a
 
 The jobs table is an on-demand DynamoDB table with composite keys `PK` and `SK`. Job items use `PK=JOB#{jobId}` and `SK=METADATA`. Idempotency mappings use `PK=IDEMPOTENCY#{sha256(key)}` and `SK=METADATA`.
 
-The job row and its idempotency mapping are created in one DynamoDB transaction when an idempotency key is present. Duplicate requests resolve the mapping and return the original job without writing another S3 object.
+The job row and its idempotency mapping are created in one DynamoDB transaction when an idempotency key is present. Duplicate requests for an active or completed job resolve the mapping and return that job without writing another S3 object. If the mapped job is `FAILED`, the API returns HTTP 409; clients must make a new attempt with a new idempotency key rather than treating the failed upload as successful.
 
 The table enables point-in-time recovery and DynamoDB TTL on `expiresAtEpochSeconds`. No GSI is defined because there is no implemented status-query access pattern.
 
@@ -102,7 +104,7 @@ The random job ID and caller-provided idempotency key are different identities. 
 
 ### Trade-offs
 
-Job rows and idempotency mappings share the configured retention period, 30 days by default. DynamoDB TTL is asynchronous, so an expired row can remain readable briefly and application logic must not assume deletion at an exact instant. The raw idempotency key remains on the job row until deletion and must not be treated as secret material. Point-in-time recovery adds resilience but does not replace explicit retention or backup procedures.
+Job rows and idempotency mappings share the configured retention period, 30 days by default. Reservation checks compare the mapping's expiry timestamp and can replace an expired mapping even while DynamoDB TTL cleanup is pending. TTL remains asynchronous for physical deletion; legacy mappings without an expiry timestamp remain reserved until backfilled or manually removed. The raw idempotency key remains on the job row until deletion and must not be treated as secret material. Point-in-time recovery adds resilience but does not replace explicit retention or backup procedures.
 
 Existing items written before TTL was introduced do not gain an expiration attribute automatically. A migration/backfill or explicit cleanup is required if those historical items must follow the same policy.
 
@@ -118,7 +120,7 @@ S3 event delivery can begin immediately after an object is stored. The job must 
 
 ### Trade-off
 
-If S3 upload fails after job creation, the API performs best-effort rollback. A truly ambiguous network or process failure can leave a job without an object or, conversely, an object around a failed operation. Cleanup is deliberately best-effort rather than pretending distributed transactions are available across S3 and DynamoDB.
+If S3 upload fails after job creation, the API performs best-effort rollback. The idempotency mapping remains reserved for that failed job during its retention period; a retry with the same key returns HTTP 409, and the client must issue a new key to create a fresh attempt. A truly ambiguous network or process failure can leave a job without an object or, conversely, an object around a failed operation. Cleanup is deliberately best-effort rather than pretending distributed transactions are available across S3 and DynamoDB.
 
 ## 4. Use S3-triggered Lambda for file processing
 
@@ -132,6 +134,7 @@ A Java 25 Lambda is invoked by S3 `ObjectCreated:*` events. It reads the object,
 - Lambda naturally scales with bursts and is suitable for the bounded 9 MiB workload.
 - Lambda is economical for a demonstration/reference workload because idle time is not billed.
 - Separating processing from the API keeps HTTP latency tied to upload and persistence rather than parsing.
+- CSV amounts use decimal notation only, and tied top text tokens are selected in lexical order so processor results remain compatible with the Node implementation.
 
 ### Alternatives considered
 
@@ -141,7 +144,7 @@ A Java 25 Lambda is invoked by S3 `ObjectCreated:*` events. It reads the object,
 
 ### Trade-offs
 
-S3 event delivery is at least once. The processor uses a conditional DynamoDB claim and a 70-second lease to prevent duplicate concurrent processing. The Lambda timeout is 60 seconds. The initial attempt plus two asynchronous retries is deliberately bounded; the event age limit is one hour.
+S3 event delivery is at least once. The processor uses a conditional DynamoDB claim and a 70-second lease to prevent duplicate concurrent processing. The Lambda timeout is 60 seconds. The initial attempt plus two asynchronous retries is deliberately bounded; the event age limit is one hour. Reserved concurrency defaults to five processor executions and two failure-handler executions to limit burst consumption of account concurrency and bound processing cost. Increase these caps only after measuring throughput; throttled asynchronous events are retried and can accumulate age.
 
 In-memory parsing is not intended for large files. A larger-file redesign should use streaming, chunking, Step Functions, Batch, or another durable workflow.
 
@@ -221,7 +224,7 @@ Fargate tasks are continuously billed while desired count is nonzero. The defaul
 
 ### Decision
 
-A public ALB serves the browser. `/files` and `/jobs` route to Spring Boot; all other paths route to Angular SSR. Port 80 redirects to HTTPS, and the HTTPS listener requires an ACM certificate in the same region.
+A public ALB serves the browser. `/files` and `/jobs` route to Spring Boot; all other paths route to Angular SSR. The ALB health check calls the API target directly and is not a public path rule. Port 80 redirects to HTTPS, and the HTTPS listener requires an ACM certificate in the same region.
 
 ### Rationale
 
@@ -261,7 +264,7 @@ An HTTP API with HTTP proxy integration is created only when `api_origin` is set
 
 ### Rationale
 
-The ALB already satisfies browser ingress. API Gateway is useful as an optional alternate entry point or future integration layer, but creating it by default would duplicate routing without changing core behavior.
+The ALB already satisfies browser ingress. API Gateway is an optional alternate entry point, created only when `api_origin` is configured. Its stage writes structured access logs to a 14-day CloudWatch log group, incurring CloudWatch ingestion/storage charges when enabled. No stage throttling is configured because the appropriate request budget depends on the client workload; establish a rate/burst limit before exposing it to untrusted traffic. Authentication and abuse controls remain production requirements.
 
 ### Trade-offs
 
@@ -300,15 +303,17 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 - S3 public access is blocked.
 - ECR tags are immutable and scan-on-push is enabled.
 - CloudWatch log retention is 14 days.
-- CloudWatch alarms cover Lambda errors, duration, throttles, visible queue messages, and failure-queue age.
+- CloudWatch alarms cover Lambda errors, duration, throttles, visible queue messages, failure-queue age, ALB/API/UI 5xx responses, target health, and ECS API/UI CPU and memory.
 - The ALB writes access logs to an encrypted private S3 bucket retained for 30 days.
 - The uploads bucket permits TLS-only access.
 - SNS notifications are optional and use an existing topic rather than provisioning one.
 - Structured logs use correlation IDs where available.
+- API and UI responses include baseline security headers; CSP is limited to `frame-ancestors 'none'` to avoid breaking Angular SSR scripts. HSTS is sent by the HTTPS-facing production path.
+- Upload filenames and S3 object keys are not written to Java application logs; job IDs remain the diagnostic correlation key.
 
 ### Known gaps
 
-The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. GitHub Actions now runs build/test, dependency checks, and high/critical container-image vulnerability scans, but infrastructure deployment promotion and rollback remain operator-run.
+The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions now runs build/test, dependency checks, Terraform validation, and high/critical container-image vulnerability scans; Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
 
 ## 13. Cost controls
 
@@ -320,7 +325,9 @@ The reference deployment has no end-user authentication/authorization, WAF, requ
 - One NAT gateway is used for the entire environment.
 - Log retention is capped at 14 days.
 - ECR retains the latest ten images.
-- CloudWatch alarms do not require SNS.
+- CloudWatch alarms do not require SNS; API and processor roots accept an existing same-region topic for notifications.
+- Processor and failure-handler Lambdas have reserved concurrency defaults of five and two.
+- The jobs table has DynamoDB deletion protection enabled by default; disable it only for an intentional disposable-stack teardown.
 - ALB logs expire after 30 days.
 - The Node API and Angular/Java images run as non-root users.
 
@@ -426,7 +433,7 @@ One row is the job source of truth. The second is a small, atomically reserved m
 
 ### Why is TTL configured on jobs and idempotency rows?
 
-The default retention window is 30 days. Both rows receive `expiresAtEpochSeconds`, and the S3 object lifecycle uses the same period. This makes the idempotency lifetime explicit. DynamoDB TTL is asynchronous, so the application does not depend on deletion happening at the exact second.
+The default DynamoDB retention window is 30 days. Both rows receive `expiresAtEpochSeconds`, and the current S3 object version expires after the same configured period. S3 noncurrent versions are retained for seven days after becoming noncurrent, so a version that remains current until expiration can persist for roughly 37 days, plus lifecycle processing delay. Expired delete markers are cleaned up. DynamoDB TTL is asynchronous, so the application does not depend on deletion happening at the exact second. DynamoDB deletion protection is separate from PITR and must be explicitly disabled before intentionally destroying the shared stack.
 
 ### Why keep raw idempotency keys on the job record?
 
@@ -470,7 +477,7 @@ S3, DynamoDB, and Lambda can be tested at low request volume with relatively lit
 
 ### Why combine S3 versioning with lifecycle rules?
 
-Versioning protects against accidental overwrite/deletion. Current objects expire after the configured retention period, noncurrent versions after seven days, and incomplete multipart uploads after seven days. This keeps the recovery benefit bounded instead of allowing versioned storage to grow indefinitely.
+Versioning protects against accidental overwrite/deletion. Current objects expire after the configured retention period, noncurrent versions after seven days, expired delete markers are cleaned up, and incomplete multipart uploads are aborted after seven days. A version that remains current until expiration can therefore be retained for roughly the configured period plus seven days, and lifecycle execution is asynchronous. This bounds recovery storage instead of allowing versioned data to grow indefinitely.
 
 ### Why is point-in-time recovery enabled for DynamoDB?
 
@@ -490,7 +497,7 @@ Those controls depend on the intended audience, threat model, abuse budget, and 
 
 ### What does CI/CD validate today?
 
-GitHub Actions runs tests/builds, OWASP dependency checking, and Trivy high/critical image scans. Dependabot monitors Maven, Docker, and Terraform dependencies. A production deployment pipeline should additionally add AWS credentials with least privilege, environment approvals, Terraform plan review, artifact provenance, immutable release promotion, smoke tests, and automated rollback.
+GitHub Actions runs tests/builds, OWASP dependency checking, Terraform formatting and validation for all four roots, and Trivy high/critical image scans. Workflow actions and Docker base images are pinned to immutable commit/image digests; Dependabot monitors Maven, Docker, GitHub Actions, and each Terraform root for updates. Terraform is not yet scanned with an IaC security policy tool: add that after establishing reviewed findings and exceptions for intentional public ingress and egress. A production deployment pipeline should additionally add AWS credentials with least privilege, environment approvals, Terraform plan review, artifact provenance, immutable release promotion, smoke tests, and automated rollback.
 
 ## Revisit triggers
 

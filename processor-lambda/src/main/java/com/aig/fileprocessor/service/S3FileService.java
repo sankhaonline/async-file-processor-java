@@ -47,9 +47,8 @@ public class S3FileService {
             String objectKey) {
 
         LOGGER.info(
-                "Reading file from S3. bucket={}, key={}",
-                bucketName,
-                objectKey);
+                "Reading file from S3. bucket={}",
+                bucketName);
 
         GetObjectRequest request =
                 GetObjectRequest.builder()
@@ -64,9 +63,8 @@ public class S3FileService {
                 response.asString(StandardCharsets.UTF_8);
 
         LOGGER.info(
-                "Successfully read file from S3. bucket={}, key={}, size={} bytes",
+                "Successfully read file from S3. bucket={}, size={} bytes",
                 bucketName,
-                objectKey,
                 response.asByteArray().length);
 
         return content;

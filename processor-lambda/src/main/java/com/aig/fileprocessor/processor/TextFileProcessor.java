@@ -3,9 +3,9 @@ package com.aig.fileprocessor.processor;
 import com.aig.fileprocessor.model.FileProcessingResult;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -29,22 +29,20 @@ public class TextFileProcessor
             wordCount++;
         }
 
-        Map<String, Long> topTokens =
-                frequency.entrySet()
-                        .stream()
-                        .sorted(
-                                Map.Entry
-                                        .<String, Long>
-                                                comparingByValue()
-                                        .reversed()
-                        )
-                        .limit(TOP_N)
-                        .collect(
-                                Collectors.toMap(
-                                        Map.Entry::getKey,
-                                        Map.Entry::getValue
-                                )
-                        );
+        Map<String, Long> topTokens = new LinkedHashMap<>();
+        frequency.entrySet()
+                .stream()
+                .sorted(
+                        Map.Entry
+                                .<String, Long>
+                                        comparingByValue()
+                                .reversed()
+                                .thenComparing(Map.Entry::getKey)
+                )
+                .limit(TOP_N)
+                .forEach(entry -> topTokens.put(
+                        entry.getKey(),
+                        entry.getValue()));
 
         return new FileProcessingResult(
                 "TEXT",

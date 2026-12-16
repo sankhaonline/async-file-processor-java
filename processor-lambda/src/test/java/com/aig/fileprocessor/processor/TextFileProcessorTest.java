@@ -19,4 +19,20 @@ class TextFileProcessorTest {
                 Map.of("hello", 1L, "café", 1L, "42", 1L),
                 result.getMetrics().get("topTokens"));
     }
+
+    @Test
+    void selectsTiedTopTokensUsingLexicalOrder() {
+        FileProcessingResult result =
+                new TextFileProcessor().process(
+                        "foxtrot echo delta charlie bravo alpha");
+
+        assertEquals(
+                Map.of(
+                        "alpha", 1L,
+                        "bravo", 1L,
+                        "charlie", 1L,
+                        "delta", 1L,
+                        "echo", 1L),
+                result.getMetrics().get("topTokens"));
+    }
 }

@@ -120,14 +120,15 @@ resource "aws_lambda_layer_version" "dependencies" {
 }
 
 resource "aws_lambda_function" "processor" {
-  function_name = "${var.project_name}-${var.environment}-processor"
-  filename      = local.processor_artifact_path
-  handler       = "com.aig.fileprocessor.lambda.FileProcessingLambda::handleRequest"
-  runtime       = "java25"
-  timeout       = 60
-  memory_size   = 1024
-  role          = aws_iam_role.lambda_role.arn
-  layers        = [aws_lambda_layer_version.dependencies.arn]
+  function_name                  = "${var.project_name}-${var.environment}-processor"
+  filename                       = local.processor_artifact_path
+  handler                        = "com.aig.fileprocessor.lambda.FileProcessingLambda::handleRequest"
+  runtime                        = "java25"
+  timeout                        = 60
+  memory_size                    = 1024
+  reserved_concurrent_executions = var.processor_reserved_concurrency
+  role                           = aws_iam_role.lambda_role.arn
+  layers                         = [aws_lambda_layer_version.dependencies.arn]
 
   source_code_hash = filebase64sha256(local.processor_artifact_path)
 
@@ -240,12 +241,13 @@ resource "aws_lambda_function" "dlq_processor" {
   filename         = local.failure_artifact_path
   source_code_hash = filebase64sha256(local.failure_artifact_path)
 
-  handler     = "com.aig.fileprocessor.lambda.DlqFailureLambda::handleRequest"
-  runtime     = "java25"
-  timeout     = 30
-  memory_size = 512
-  role        = aws_iam_role.dlq_processor_role.arn
-  layers      = [aws_lambda_layer_version.dependencies.arn]
+  handler                        = "com.aig.fileprocessor.lambda.DlqFailureLambda::handleRequest"
+  runtime                        = "java25"
+  timeout                        = 30
+  memory_size                    = 512
+  reserved_concurrent_executions = var.failure_handler_reserved_concurrency
+  role                           = aws_iam_role.dlq_processor_role.arn
+  layers                         = [aws_lambda_layer_version.dependencies.arn]
 
   environment {
     variables = {

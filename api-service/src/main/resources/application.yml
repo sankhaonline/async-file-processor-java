@@ -19,10 +19,10 @@ app:
   upload:
     max-file-size-bytes: 9437184
   s3:
-    bucket: async-file-processor-dev-uploads
+    bucket: ${APP_S3_BUCKET}
 
   dynamodb:
-    table-name: file-processing
+    table-name: ${APP_DYNAMODB_TABLE_NAME}
 
 aws:
   region: eu-central-1

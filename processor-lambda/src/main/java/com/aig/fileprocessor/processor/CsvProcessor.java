@@ -7,8 +7,13 @@ import org.apache.commons.csv.CSVRecord;
 
 import java.io.StringReader;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public class CsvProcessor implements FileProcessor {
+
+    private static final Pattern DECIMAL_NUMBER_PATTERN =
+            Pattern.compile(
+                    "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?");
 
     @Override
     public FileProcessingResult process(
@@ -41,9 +46,16 @@ public class CsvProcessor implements FileProcessor {
 
                 try {
 
+                    String rawAmount =
+                            record.get("amount").trim();
+                    if (!DECIMAL_NUMBER_PATTERN.matcher(rawAmount).matches()) {
+                        invalidRows++;
+                        continue;
+                    }
+
                     double amount =
                             Double.parseDouble(
-                                    record.get("amount"));
+                                    rawAmount);
 
                     if (!Double.isFinite(amount)) {
                         throw new NumberFormatException(

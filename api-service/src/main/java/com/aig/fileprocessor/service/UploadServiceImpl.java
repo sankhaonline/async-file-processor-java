@@ -10,8 +10,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -113,9 +115,8 @@ public class UploadServiceImpl implements UploadService {
         try {
 
             LOGGER.info(
-                    "Creating new job. jobId={}, fileName={}, correlationId={}, hasIdempotencyKey={}",
+                    "Creating new job. jobId={}, correlationId={}, hasIdempotencyKey={}",
                     jobId,
-                    file.getOriginalFilename(),
                     correlationId,
                     idempotencyKey != null && !idempotencyKey.isBlank());
 
@@ -128,6 +129,11 @@ public class UploadServiceImpl implements UploadService {
                         repository.saveIfIdempotencyKeyAvailable(job);
                 if (existingJob.isPresent()) {
                     Job existing = existingJob.get();
+                    if (existing.getStatus() == JobStatus.FAILED) {
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "This idempotency key belongs to a failed upload. Retry to start a new upload attempt.");
+                    }
                     LOGGER.info(
                             "Duplicate upload prevented. Returning existing job. jobId={}, hasIdempotencyKey=true",
                             existing.getJobId());
@@ -140,10 +146,9 @@ public class UploadServiceImpl implements UploadService {
             }
 
             LOGGER.info(
-                    "Uploading file to S3. jobId={}, bucket={}, objectKey={}",
+                    "Uploading file to S3. jobId={}, bucket={}",
                     jobId,
-                    bucketName,
-                    objectKey);
+                    bucketName);
 
             var uploadResult = s3Client.putObject(
                     PutObjectRequest.builder()
@@ -171,6 +176,10 @@ public class UploadServiceImpl implements UploadService {
                     correlationId);
 
         } catch (Exception exception) {
+
+            if (exception instanceof ResponseStatusException responseStatusException) {
+                throw responseStatusException;
+            }
 
             LOGGER.error(
                     "Upload failed. jobId={}",

@@ -151,7 +151,12 @@ public class DynamoJobRepository implements JobRepository {
                                             .put(Put.builder()
                                                     .tableName(tableName)
                                                     .item(mappingItem)
-                                                    .conditionExpression("attribute_not_exists(PK)")
+                                                    .conditionExpression(
+                                                            "attribute_not_exists(PK) OR #expires <= :now")
+                                                    .expressionAttributeNames(Map.of(
+                                                            "#expires", "expiresAtEpochSeconds"))
+                                                    .expressionAttributeValues(Map.of(
+                                                            ":now", numberAttribute(now.getEpochSecond())))
                                                     .build())
                                             .build(),
                                     TransactWriteItem.builder()
@@ -182,6 +187,13 @@ public class DynamoJobRepository implements JobRepository {
                         "SK", stringAttribute(METADATA_SK))));
 
         if (!mapping.hasItem()) {
+            return Optional.empty();
+        }
+        AttributeValue expiresAt =
+                mapping.item().get("expiresAtEpochSeconds");
+        if (expiresAt != null &&
+                expiresAt.n() != null &&
+                Long.parseLong(expiresAt.n()) <= Instant.now().getEpochSecond()) {
             return Optional.empty();
         }
         return findById(mapping.item().get("jobId").s());

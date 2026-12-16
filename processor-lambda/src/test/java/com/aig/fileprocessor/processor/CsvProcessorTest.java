@@ -35,4 +35,17 @@ class CsvProcessorTest {
         assertEquals(10.0, result.getMetrics().get("sum"));
         assertEquals(10.0, result.getMetrics().get("average"));
     }
+
+    @Test
+    void acceptsDecimalNotationOnlyForAmountFields() {
+        FileProcessingResult result =
+                new CsvProcessor().process(
+                        "amount\n0x10\n0x1.0p4\n1.5e1\n");
+
+        assertEquals(3L, result.getMetrics().get("rowCount"));
+        assertEquals(1L, result.getMetrics().get("validRows"));
+        assertEquals(2L, result.getMetrics().get("invalidRows"));
+        assertEquals(15.0, result.getMetrics().get("sum"));
+        assertEquals(15.0, result.getMetrics().get("average"));
+    }
 }

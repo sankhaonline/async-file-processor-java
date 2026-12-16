@@ -12,20 +12,31 @@ jobs:
   dependency-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
           cache: maven
       - name: Test build
         run: mvn --batch-mode --no-transfer-progress verify
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+      - name: Validate Terraform
+        shell: bash
+        run: |
+          terraform -chdir=infrastructure/terraform fmt -check -recursive
+          for root in bootstrap shared processor api; do
+            terraform -chdir="infrastructure/terraform/$root" init -backend=false -input=false
+            terraform -chdir="infrastructure/terraform/$root" validate
+          done
       - name: Dependency vulnerability check
         run: mvn --batch-mode --no-transfer-progress org.owasp:dependency-check-maven:12.1.0:check
       - name: Build API image
         run: docker build -f api-service/Dockerfile -t fileprocessor-java-api:ci .
       - name: Scan API image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fileprocessor-java-api:ci
           format: table
