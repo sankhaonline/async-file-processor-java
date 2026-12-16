@@ -156,7 +156,7 @@ $env:JOBS_TABLE_NAME = 'jobs'
 $env:DYNAMODB_ENDPOINT = 'http://localhost:8000'
 $env:S3_ENDPOINT = 'http://localhost:9090'
 $env:LOCAL_PROCESSOR_PORT = '9001'
-java -cp processor-lambda\target\processor-lambda.jar com.aig.fileprocessor.lambda.LocalS3EventServer
+java -cp processor-lambda\target\processor-lambda-1.0.0-SNAPSHOT-local.jar com.aig.fileprocessor.lambda.LocalS3EventServer
 ```
 
 Leave this window open while testing. The local event queue is in memory.
@@ -221,6 +221,9 @@ Terraform uses separate roots and state keys for shared storage, processing, and
 | `api-service` | ECS Fargate | Spring API; uses S3 and DynamoDB |
 | `fileprocessor-ui` | ECS Fargate | Angular SSR UI behind the shared ALB |
 | `processor-lambda` | AWS Lambda, Java 25 | Processes S3 events; routes exhausted failures to SQS |
+| `failure-handler-lambda` | AWS Lambda, Java 25 | Marks jobs failed after processor retries are exhausted |
+| `lambda-common` | Maven library | Shared Lambda-specific DynamoDB repository behavior |
+| `lambda-layer` | Lambda Layer | Packages shared Java runtime dependencies under `java/lib` |
 
 Both ECS services run in private subnets behind one public HTTPS ALB. The ALB serves the UI by default and routes `/files` and `/jobs` to Spring. The Angular container uses `API_URL=/` for same-origin requests.
 

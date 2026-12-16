@@ -18,9 +18,11 @@ provider "aws" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  state_bucket_name = "${var.project_name}-${data.aws_caller_identity.current.account_id}-${var.aws_region}-tfstate"
-  shared_state_key  = "${var.project_name}/${var.environment}/shared/terraform.tfstate"
-  artifact_path     = "${path.module}/../../../processor-lambda/target/processor-lambda.jar"
+  state_bucket_name       = "${var.project_name}-${data.aws_caller_identity.current.account_id}-${var.aws_region}-tfstate"
+  shared_state_key        = "${var.project_name}/${var.environment}/shared/terraform.tfstate"
+  processor_artifact_path = "${path.module}/../../../processor-lambda/target/processor-lambda.jar"
+  failure_artifact_path   = "${path.module}/../../../failure-handler-lambda/target/failure-handler-lambda.jar"
+  layer_artifact_path     = "${path.module}/../../../lambda-layer/target/lambda-layer.zip"
 }
 
 data "terraform_remote_state" "shared" {
@@ -109,16 +111,25 @@ resource "aws_iam_role_policy_attachment" "lambda_attach" {
   policy_arn = aws_iam_policy.lambda_policy.arn
 }
 
+resource "aws_lambda_layer_version" "dependencies" {
+  filename            = local.layer_artifact_path
+  layer_name          = "${var.project_name}-${var.environment}-java-dependencies"
+  compatible_runtimes = ["java25"]
+
+  source_code_hash = filebase64sha256(local.layer_artifact_path)
+}
+
 resource "aws_lambda_function" "processor" {
   function_name = "${var.project_name}-${var.environment}-processor"
-  filename      = local.artifact_path
+  filename      = local.processor_artifact_path
   handler       = "com.aig.fileprocessor.lambda.FileProcessingLambda::handleRequest"
   runtime       = "java25"
   timeout       = 60
   memory_size   = 1024
   role          = aws_iam_role.lambda_role.arn
+  layers        = [aws_lambda_layer_version.dependencies.arn]
 
-  source_code_hash = filebase64sha256(local.artifact_path)
+  source_code_hash = filebase64sha256(local.processor_artifact_path)
 
   environment {
     variables = {
@@ -226,14 +237,15 @@ resource "aws_iam_role_policy_attachment" "dlq_processor_attach" {
 
 resource "aws_lambda_function" "dlq_processor" {
   function_name    = "${var.project_name}-${var.environment}-dlq-processor"
-  filename         = local.artifact_path
-  source_code_hash = filebase64sha256(local.artifact_path)
+  filename         = local.failure_artifact_path
+  source_code_hash = filebase64sha256(local.failure_artifact_path)
 
   handler     = "com.aig.fileprocessor.lambda.DlqFailureLambda::handleRequest"
   runtime     = "java25"
   timeout     = 30
   memory_size = 512
   role        = aws_iam_role.dlq_processor_role.arn
+  layers      = [aws_lambda_layer_version.dependencies.arn]
 
   environment {
     variables = {

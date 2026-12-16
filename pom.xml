@@ -24,7 +24,10 @@
     <modules>
         <module>common</module>
         <module>api-service</module>
+        <module>lambda-common</module>
         <module>processor-lambda</module>
+        <module>failure-handler-lambda</module>
+        <module>lambda-layer</module>
     </modules>
 
     <properties>

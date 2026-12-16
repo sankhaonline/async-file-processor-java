@@ -6,10 +6,10 @@ The Terraform configuration is split into independent roots. All roots use the s
 |---|---|---|
 | `bootstrap` | Encrypted, versioned S3 bucket for Terraform state | None; its one-time state remains local |
 | `shared` | Environment-specific uploads bucket and jobs table | Bootstrap state bucket |
-| `processor` | Java 25 processor Lambda, failure handler, SQS queues, IAM, notifications, alarms | Shared stack |
+| `processor` | Two Java 25 Lambdas, shared dependency layer, SQS queues, IAM, notifications, alarms | Shared stack |
 | `api` | API and Angular UI ECR repositories, optional ECS Fargate services, shared ALB/VPC, and API Gateway | Shared stack |
 
-`common` is a Maven library, not an AWS deployment. It is included in the processor Lambda JAR and API container. The processor remains a managed Lambda deployment. Both `api-service` and the Angular SSR UI run as separate ECS Fargate services; the UI is not hosted from S3 or CloudFront.
+`common` is a shared Maven library. Lambda-specific DynamoDB behavior is in `lambda-common`. The processor and failure handler are packaged as thin JARs and share a Java Lambda Layer containing their runtime dependencies. Both `api-service` and the Angular SSR UI run as separate ECS Fargate services; the UI is not hosted from S3 or CloudFront.
 
 ## Requirements and state bucket bootstrap
 
@@ -54,10 +54,10 @@ The shared stack outputs the uploads bucket name/ARN and jobs table name/ARN. Th
 
 ## Deploy the processor Lambda
 
-Build and test the shaded Lambda artifact from the backend repository root:
+Build and test the Lambda handler JARs and dependency Layer from the backend repository root:
 
 ```powershell
-mvn -pl processor-lambda -am clean package
+mvn -pl processor-lambda,failure-handler-lambda,lambda-layer -am clean package
 ```
 
 Initialize and apply the processor root with its own remote state key:
@@ -72,7 +72,7 @@ terraform -chdir=infrastructure\terraform\processor plan -var-file=dev.tfvars
 terraform -chdir=infrastructure\terraform\processor apply -var-file=dev.tfvars
 ```
 
-This root deploys the S3-triggered Java 25 worker, its IAM permissions and logs, retry configuration, SQS failure destination, and the SQS-triggered failure handler. A second SQS queue receives messages that the failure handler cannot process after five receives. CloudWatch alarms cover processor errors, handler errors, and visible messages in both queues.
+This root deploys the S3-triggered Java 25 worker, the SQS-triggered failure handler, and one shared dependency Layer. Each handler has a thin application JAR while shared libraries are loaded from `java/lib` in the Layer. It also creates IAM permissions, logs, retry configuration, SQS failure destinations, and CloudWatch alarms.
 
 Alarms are visible in CloudWatch by default. To send alarm notifications, pass an existing same-region SNS topic ARN to both processor `plan` and `apply`:
 
