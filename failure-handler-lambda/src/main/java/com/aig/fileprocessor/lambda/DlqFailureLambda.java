@@ -55,7 +55,10 @@ public class DlqFailureLambda
                     "Unable to parse asynchronous failure message. messageId={}",
                     message.getMessageId(),
                     exception);
-            return;
+            throw new IllegalArgumentException(
+                    "Unable to parse asynchronous failure message: "
+                            + message.getMessageId(),
+                    exception);
         }
 
         JsonNode requestPayload = failureRecord.path("requestPayload");
@@ -67,7 +70,9 @@ public class DlqFailureLambda
             LOGGER.error(
                     "Failure message does not contain S3 records. messageId={}",
                     message.getMessageId());
-            return;
+            throw new IllegalArgumentException(
+                    "Failure message does not contain S3 records: "
+                            + message.getMessageId());
         }
 
         int invocationCount = failureRecord.path("requestContext")
@@ -91,7 +96,9 @@ public class DlqFailureLambda
                 LOGGER.error(
                         "Failure message contains an S3 record without an object key. messageId={}",
                         message.getMessageId());
-                continue;
+                throw new IllegalArgumentException(
+                        "Failure message contains an S3 record without an object key: "
+                                + message.getMessageId());
             }
 
             String objectKey = URLDecoder.decode(
@@ -102,7 +109,9 @@ public class DlqFailureLambda
                 LOGGER.error(
                         "Failure message contains an invalid object key. messageId={}",
                         message.getMessageId());
-                continue;
+                throw new IllegalArgumentException(
+                        "Failure message contains an invalid object key: "
+                                + message.getMessageId());
             }
 
             markFailedAfterRetries(

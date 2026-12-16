@@ -36,6 +36,8 @@ public class Job {
 
     private Long processingLeaseUntilEpochSeconds;
 
+    private Long expiresAtEpochSeconds;
+
     public Job() {
     }
 
@@ -171,6 +173,14 @@ public class Job {
                 processingLeaseUntilEpochSeconds;
     }
 
+    public Long getExpiresAtEpochSeconds() {
+        return expiresAtEpochSeconds;
+    }
+
+    public void setExpiresAtEpochSeconds(Long expiresAtEpochSeconds) {
+        this.expiresAtEpochSeconds = expiresAtEpochSeconds;
+    }
+
     /**
      * Factory method used by UploadService.
      */
@@ -216,13 +226,13 @@ public class Job {
                 ", jobId='" + jobId + '\'' +
                 ", fileName='" + fileName + '\'' +
                 ", correlationId=" + correlationId + '\'' +
-                ", idempotencyKey=" + idempotencyKey + '\'' +
                 ", status=" + status +
                 ", errorMessage='" + errorMessage + '\'' +
                 ", resultJson='" + resultJson + '\'' +
                 ", createdAt=" + createdAt + '\'' +
                 ", updatedAt=" + updatedAt + '\'' +
                 ", retryCount=" + retryCount +
+                ", expiresAtEpochSeconds=" + expiresAtEpochSeconds +
                 '}';
     }
 }

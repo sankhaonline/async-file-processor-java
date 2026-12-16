@@ -34,6 +34,8 @@ import java.util.UUID;
 @Service
 public class UploadServiceImpl implements UploadService {
 
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+
     private static final Logger LOGGER =
             LoggerFactory.getLogger(
                     UploadServiceImpl.class);
@@ -55,6 +57,9 @@ public class UploadServiceImpl implements UploadService {
     @Value("${app.local-processing.event-endpoint:}")
     private String localProcessingEndpoint;
 
+    @Value("${app.retention-days:30}")
+    private long retentionDays;
+
     public UploadServiceImpl(
             S3Client s3Client,
             JobRepository repository,
@@ -71,6 +76,7 @@ public class UploadServiceImpl implements UploadService {
             String idempotencyKey) {
 
         fileValidator.validate(file);
+        validateIdempotencyKey(idempotencyKey);
 
         String jobId =
                 UUID.randomUUID()
@@ -95,18 +101,23 @@ public class UploadServiceImpl implements UploadService {
                         correlationId,
                         idempotencyKey,
                         file.getSize());
+        job.setExpiresAtEpochSeconds(
+                Instant.now().plusSeconds(
+                                retentionDays * 24 * 60 * 60)
+                        .getEpochSecond());
 
         boolean fileUploaded = false;
+        String uploadedVersionId = null;
         boolean jobPersisted = false;
 
         try {
 
             LOGGER.info(
-                    "Creating new job. jobId={}, fileName={}, correlationId={}, idempotencyKey={}",
+                    "Creating new job. jobId={}, fileName={}, correlationId={}, hasIdempotencyKey={}",
                     jobId,
                     file.getOriginalFilename(),
                     correlationId,
-                    idempotencyKey);
+                    idempotencyKey != null && !idempotencyKey.isBlank());
 
             if (idempotencyKey == null ||
                     idempotencyKey.isBlank()) {
@@ -118,9 +129,8 @@ public class UploadServiceImpl implements UploadService {
                 if (existingJob.isPresent()) {
                     Job existing = existingJob.get();
                     LOGGER.info(
-                            "Duplicate upload prevented. Returning existing job. jobId={}, idempotencyKey={}",
-                            existing.getJobId(),
-                            idempotencyKey);
+                            "Duplicate upload prevented. Returning existing job. jobId={}, hasIdempotencyKey=true",
+                            existing.getJobId());
                     return new UploadResponse(
                             existing.getJobId(),
                             existing.getStatus(),
@@ -135,7 +145,7 @@ public class UploadServiceImpl implements UploadService {
                     bucketName,
                     objectKey);
 
-            s3Client.putObject(
+            var uploadResult = s3Client.putObject(
                     PutObjectRequest.builder()
                             .bucket(bucketName)
                             .key(objectKey)
@@ -146,6 +156,7 @@ public class UploadServiceImpl implements UploadService {
                             file.getBytes())
             );
 
+            uploadedVersionId = uploadResult.versionId();
             fileUploaded = true;
 
             publishLocalProcessingEvent(objectKey);
@@ -171,6 +182,7 @@ public class UploadServiceImpl implements UploadService {
                         job,
                         objectKey,
                         fileUploaded,
+                        uploadedVersionId,
                         exception);
             }
 
@@ -243,17 +255,20 @@ public class UploadServiceImpl implements UploadService {
             Job job,
             String objectKey,
             boolean fileUploaded,
+            String uploadedVersionId,
             Exception originalException) {
 
         if (fileUploaded) {
 
             try {
 
-                s3Client.deleteObject(
-                        DeleteObjectRequest.builder()
-                                .bucket(bucketName)
-                                .key(objectKey)
-                                .build());
+                var deleteRequest = DeleteObjectRequest.builder()
+                        .bucket(bucketName)
+                        .key(objectKey);
+                if (uploadedVersionId != null && !uploadedVersionId.isBlank()) {
+                    deleteRequest.versionId(uploadedVersionId);
+                }
+                s3Client.deleteObject(deleteRequest.build());
 
                 LOGGER.info(
                         "Rollback successful. S3 object removed. jobId={}",
@@ -266,6 +281,7 @@ public class UploadServiceImpl implements UploadService {
                         job.getJobId(),
                         rollbackException);
             }
+
         }
 
         try {
@@ -284,6 +300,16 @@ public class UploadServiceImpl implements UploadService {
                     "Failed updating FAILED status. jobId={}",
                     job.getJobId(),
                     updateException);
+        }
+    }
+
+    private static void validateIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey != null &&
+                idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "X-Idempotency-Key must not exceed "
+                            + MAX_IDEMPOTENCY_KEY_LENGTH
+                            + " characters");
         }
     }
 }

@@ -17,12 +17,16 @@ class DynamoJobSchemaTest {
                 "correlation-123",
                 null,
                 12);
+        job.setExpiresAtEpochSeconds(1_800_000_000L);
 
         var attributes = TableSchema.fromBean(Job.class)
                 .itemToMap(job, true);
 
         assertEquals("JOB#job-123", attributes.get("PK").s());
         assertEquals("METADATA", attributes.get("SK").s());
+        assertEquals(
+                "1800000000",
+                attributes.get("expiresAtEpochSeconds").n());
         assertFalse(attributes.containsKey("pk"));
         assertFalse(attributes.containsKey("sk"));
     }

@@ -137,7 +137,9 @@ public class DynamoJobRepository implements JobRepository {
         Map<String, AttributeValue> mappingItem = Map.of(
                 "PK", stringAttribute(mappingPk),
                 "SK", stringAttribute(METADATA_SK),
-                "jobId", stringAttribute(job.getJobId()));
+                "jobId", stringAttribute(job.getJobId()),
+                "expiresAtEpochSeconds", numberAttribute(
+                        job.getExpiresAtEpochSeconds()));
         Map<String, AttributeValue> jobItem =
                 TableSchema.fromBean(Job.class).itemToMap(job, true);
 

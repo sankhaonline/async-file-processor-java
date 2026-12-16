@@ -33,6 +33,7 @@ The ALB serves the UI by default and routes `/files` and `/jobs` requests to the
 
 - Editable diagram: [architecture.dot](docs/architecture.dot)
 - Text architecture and component diagrams: [architecture-diagram.md](.github/modernize/assessment/engines/facts/architecture-diagram.md)
+- Design rationale and alternatives: [design_decision.md](design_decision.md)
 - Terraform deployment instructions: [infrastructure/terraform/README.md](infrastructure/terraform/README.md)
 
 ## API at a glance
@@ -76,9 +77,10 @@ The upload response reports the initial state. The UI immediately fetches the la
 - Concurrent requests with the same `X-Idempotency-Key` create one job.
 - Reusing a key returns the existing job and does not upload or compare the new file. Do not reuse a key for a different upload.
 - The UI generates a key for the selected file and reuses it after a request error. Selecting another file or completing the upload starts a new key.
+- `X-Idempotency-Key` is limited to 200 characters.
 - The key is held in browser memory; reloading the page starts a new logical upload.
 - Failed jobs retain their key. Use a new key for a new attempt.
-- Keys and job records have no TTL. The raw key is stored on the job record; **never use a secret as an idempotency key**.
+- Job and idempotency rows expire after the configured retention window, 30 days by default. The raw key is retained until its row expires; **never use a secret as an idempotency key**.
 
 ### Status, errors, and correlation
 
@@ -104,10 +106,11 @@ The API persists the job before writing the S3 object so the processor can find 
 
 | Resource | Configuration and limits |
 |---|---|
-| DynamoDB | Single-table design; job key is `PK=JOB#{jobId}`, `SK=METADATA`. Includes transactional idempotency mappings, on-demand billing, and point-in-time recovery. No TTL is configured. |
-| S3 | Blocks public access, uses AES-256 encryption, and enables versioning. No lifecycle cleanup is configured. |
+| DynamoDB | Single-table design; job key is `PK=JOB#{jobId}`, `SK=METADATA`. Includes transactional idempotency mappings, on-demand billing, point-in-time recovery, and 30-day TTL by default. |
+| S3 | Blocks public access, requires TLS, uses AES-256 encryption, enables versioning, expires current objects after 30 days, and expires noncurrent versions after seven days by default. |
 | CloudWatch Logs | Lambda log groups retain logs for 14 days. The API and Lambdas emit structured logs with correlation IDs where available. |
-| CloudWatch alarms | Covers processor and failure-handler errors and visible SQS messages. SNS notifications require an existing topic; dashboards are not provisioned. |
+| CloudWatch alarms | Covers Lambda errors, duration and throttles, visible SQS messages, and failure-queue age. SNS notifications require an existing topic; dashboards are not provisioned. |
+| ALB access logs | Stored in a private encrypted S3 bucket and expired after 30 days. |
 | API access | No authentication, authorization, rate limiting, or WAF is configured. Do not expose the API publicly without adding appropriate access controls. |
 
 ## Design choices
@@ -233,7 +236,7 @@ Both ECS services run in private subnets behind one public HTTPS ALB. The ALB se
 - AWS credentials with permission to deploy the resources. Use the same account and region for all Terraform roots.
 - An ACM certificate in the deployment region is required for the HTTPS ALB.
 - The API root creates both ECR repositories. ECS, VPC, and ALB creation are opt-in; enabling the UI requires the API service.
-- Deployment is manual; CI/CD is not included. One task per enabled service and one shared NAT gateway are the defaults. This is not an autoscaling or AZ-resilient configuration.
+- GitHub Actions validates builds/tests and dependency vulnerabilities; deployment itself remains operator-run and has no automated promotion or rollback workflow. One task per enabled service and one shared NAT gateway are the defaults. This is not an autoscaling or AZ-resilient configuration.
 - ALB and NAT gateway charges continue while deployed.
 - The optional API Gateway HTTP API proxies to the ALB origin. It has a 10 MB payload quota and 30-second integration timeout; see [AWS HTTP API quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html).
 
