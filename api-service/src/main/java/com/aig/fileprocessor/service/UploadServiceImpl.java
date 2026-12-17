@@ -195,6 +195,10 @@ public class UploadServiceImpl implements UploadService {
                         exception);
             }
 
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+
             throw new RuntimeException(
                     "File upload failed",
                     exception);

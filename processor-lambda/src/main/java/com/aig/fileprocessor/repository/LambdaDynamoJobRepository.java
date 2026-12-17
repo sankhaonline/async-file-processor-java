@@ -41,7 +41,7 @@ public class LambdaDynamoJobRepository
                 DynamoDbClient.builder()
                         .region(Region.of(region))
                         .credentialsProvider(
-                                DefaultCredentialsProvider.create())
+                                DefaultCredentialsProvider.builder().build())
                         .build();
 
         DynamoDbEnhancedClient enhancedClient =

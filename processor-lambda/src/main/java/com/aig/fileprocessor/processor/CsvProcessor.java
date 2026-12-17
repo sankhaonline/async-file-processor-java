@@ -6,6 +6,8 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 
 import java.io.StringReader;
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -22,7 +24,7 @@ public class CsvProcessor implements FileProcessor {
         long rowCount = 0;
         long validRows = 0;
         long invalidRows = 0;
-        double sum = 0;
+        BigDecimal sum = BigDecimal.ZERO;
 
         try (
                 CSVParser parser =
@@ -30,7 +32,7 @@ public class CsvProcessor implements FileProcessor {
                                 .builder()
                                 .setHeader()
                                 .setSkipHeaderRecord(true)
-                                .build()
+                                .get()
                                 .parse(
                                         new StringReader(content))
         ) {
@@ -53,16 +55,19 @@ public class CsvProcessor implements FileProcessor {
                         continue;
                     }
 
-                    double amount =
+                    double parsedAmount =
                             Double.parseDouble(
                                     rawAmount);
 
-                    if (!Double.isFinite(amount)) {
+                    if (!Double.isFinite(parsedAmount)) {
                         throw new NumberFormatException(
                                 "Amount must be a finite number");
                     }
 
-                    sum += amount;
+                    BigDecimal amount = parsedAmount == 0
+                            ? BigDecimal.ZERO
+                            : new BigDecimal(rawAmount);
+                    sum = sum.add(amount);
                     validRows++;
 
                 } catch (Exception e) {
@@ -85,8 +90,10 @@ public class CsvProcessor implements FileProcessor {
                         "sum", sum,
                         "average",
                         validRows == 0
-                                ? 0
-                                : sum / validRows
+                                ? BigDecimal.ZERO
+                                : sum.divide(
+                                        BigDecimal.valueOf(validRows),
+                                        MathContext.DECIMAL128)
                 )
         );
     }

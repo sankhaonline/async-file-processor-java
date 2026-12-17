@@ -2,7 +2,11 @@ package com.aig.fileprocessor.lambda;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.util.Collections;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class LocalS3EventServerTest {
 
@@ -42,5 +46,33 @@ class LocalS3EventServerTest {
         assertEquals(
                 "job-id%2Fexample.txt",
                 event.getRecords().getFirst().getS3().getObject().getKey());
+    }
+
+    @Test
+    void rejectsRequestBodiesOverTheSizeLimit() {
+        byte[] body = new byte[
+                LocalS3EventServer.MAXIMUM_REQUEST_BODY_BYTES + 1];
+
+        assertThrows(
+                LocalS3EventServer.RequestTooLargeException.class,
+                () -> LocalS3EventServer.readRequestBody(
+                        new ByteArrayInputStream(body)));
+    }
+
+    @Test
+    void rejectsEventsWithTooManyRecords() {
+        String record = """
+                {"s3":{"bucket":{"name":"bucket"},"object":{"key":"job/file"}}}
+                """.trim();
+        String records = String.join(
+                ",",
+                Collections.nCopies(
+                        LocalS3EventServer.MAXIMUM_EVENT_RECORDS + 1,
+                        record));
+
+        assertThrows(
+                LocalS3EventServer.RequestTooLargeException.class,
+                () -> LocalS3EventServer.parseEvent(
+                        "{\"Records\":[" + records + "]}"));
     }
 }

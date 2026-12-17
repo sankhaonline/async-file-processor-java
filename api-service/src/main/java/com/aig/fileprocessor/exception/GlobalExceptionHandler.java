@@ -1,6 +1,8 @@
 package com.aig.fileprocessor.exception;
 
 import com.aig.fileprocessor.dto.ErrorResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -13,6 +15,9 @@ import java.time.Instant;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(JobNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -78,7 +83,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    @ResponseStatus(HttpStatus.CONTENT_TOO_LARGE)
     public ErrorResponse handleUploadTooLarge(
             MaxUploadSizeExceededException ex) {
 
@@ -94,6 +99,7 @@ public class GlobalExceptionHandler {
     public ErrorResponse handleGeneral(
             Exception ex) {
 
+        LOGGER.error("Unhandled request exception", ex);
         return new ErrorResponse(
                 Instant.now(),
                 500,

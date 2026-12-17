@@ -17,7 +17,7 @@
 
 ## Architecture
 
-![Angular UI and Spring API on ECS Fargate behind a shared ALB, with S3, DynamoDB, Lambda, and SQS processing](docs/architecture.png)
+![Java architecture diagram](docs/java-architecture.drawio.png)
 
 | Component | Role |
 |---|---|
@@ -163,6 +163,7 @@ java -cp processor-lambda\target\processor-lambda-1.0.0-SNAPSHOT-local.jar com.a
 ```
 
 Leave this window open while testing. The local event queue is in memory.
+The local event endpoint accepts request bodies up to 1 MiB and at most 100 records per event.
 
 ### Step 4: Build and start the API
 

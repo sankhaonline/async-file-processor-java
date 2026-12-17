@@ -41,7 +41,8 @@ public class DynamoJobRepository
 
         var builder = DynamoDbClient.builder()
                 .region(Region.of(region))
-                .credentialsProvider(DefaultCredentialsProvider.create());
+                .credentialsProvider(
+                        DefaultCredentialsProvider.builder().build());
         String endpoint = System.getenv("DYNAMODB_ENDPOINT");
         if (endpoint != null && !endpoint.isBlank()) {
             builder.endpointOverride(URI.create(endpoint));

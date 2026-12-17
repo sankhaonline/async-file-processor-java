@@ -225,12 +225,12 @@ public class Job {
                 ", sk='" + sk + '\'' +
                 ", jobId='" + jobId + '\'' +
                 ", fileName='" + fileName + '\'' +
-                ", correlationId=" + correlationId + '\'' +
+                ", correlationId='" + correlationId + '\'' +
                 ", status=" + status +
                 ", errorMessage='" + errorMessage + '\'' +
                 ", resultJson='" + resultJson + '\'' +
-                ", createdAt=" + createdAt + '\'' +
-                ", updatedAt=" + updatedAt + '\'' +
+                ", createdAt='" + createdAt + '\'' +
+                ", updatedAt='" + updatedAt + '\'' +
                 ", retryCount=" + retryCount +
                 ", expiresAtEpochSeconds=" + expiresAtEpochSeconds +
                 '}';

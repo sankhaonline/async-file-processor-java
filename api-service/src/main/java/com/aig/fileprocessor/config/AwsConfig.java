@@ -36,7 +36,7 @@ public class AwsConfig {
         var builder = S3Client.builder()
                 .region(Region.of(region))
                 .credentialsProvider(
-                        DefaultCredentialsProvider.create());
+                        DefaultCredentialsProvider.builder().build());
 
         if (s3Endpoint != null && !s3Endpoint.isBlank()) {
             builder.endpointOverride(URI.create(s3Endpoint))
@@ -54,7 +54,7 @@ public class AwsConfig {
         var builder = DynamoDbClient.builder()
                 .region(Region.of(region))
                 .credentialsProvider(
-                        DefaultCredentialsProvider.create());
+                        DefaultCredentialsProvider.builder().build());
 
         if (dynamoDbEndpoint != null && !dynamoDbEndpoint.isBlank()) {
             builder.endpointOverride(URI.create(dynamoDbEndpoint));

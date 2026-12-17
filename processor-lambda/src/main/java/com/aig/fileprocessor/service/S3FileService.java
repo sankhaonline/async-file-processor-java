@@ -31,7 +31,8 @@ public class S3FileService {
 
         var builder = S3Client.builder()
                 .region(Region.of(region))
-                .credentialsProvider(DefaultCredentialsProvider.create());
+                .credentialsProvider(
+                        DefaultCredentialsProvider.builder().build());
         String endpoint = System.getenv("S3_ENDPOINT");
         if (endpoint != null && !endpoint.isBlank()) {
             builder.endpointOverride(URI.create(endpoint))

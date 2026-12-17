@@ -14,6 +14,7 @@ class GlobalExceptionHandlerTest {
     void mapsMissingResourcesToNotFound() {
         var exception = new NoResourceFoundException(
                 HttpMethod.GET,
+                "/api-docs",
                 "/api-docs");
 
         var response = new GlobalExceptionHandler()
