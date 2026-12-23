@@ -33,7 +33,7 @@
     <properties>
         <java.version>25</java.version>
 
-        <spring.boot.version>4.2.0</spring.boot.version>
+        <spring.boot.version>4.2.1</spring.boot.version>
         <aws.sdk.version>2.61.1</aws.sdk.version>
         <aws.lambda.version>1.4.1</aws.lambda.version>
         <aws.lambda.events.version>3.17.0</aws.lambda.events.version>
