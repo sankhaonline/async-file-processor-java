@@ -121,7 +121,8 @@ public class DynamoJobRepository
     public ProcessingClaimResult claimForProcessing(
             String jobId,
             int maximumAttempts,
-            long leaseSeconds) {
+            long leaseSeconds,
+            String claimToken) {
 
         long now = Instant.now().getEpochSecond();
         long leaseUntil = now + leaseSeconds;
@@ -145,13 +146,14 @@ public class DynamoJobRepository
                                     )
                             )
                             .updateExpression(
-                                    "SET #status = :processing, #lease = :leaseUntil, #updatedAt = :updatedAt ADD #attempts :one")
+                                    "SET #status = :processing, #lease = :leaseUntil, #claimToken = :claimToken, #updatedAt = :updatedAt ADD #attempts :one")
                             .conditionExpression(
                                     "(#status = :pending OR (#status = :processing AND (attribute_not_exists(#lease) OR #lease <= :now))) AND (attribute_not_exists(#attempts) OR #attempts < :maximumAttempts)")
                             .expressionAttributeNames(
                                     Map.of(
                                             "#status", "status",
                                             "#lease", "processingLeaseUntilEpochSeconds",
+                                            "#claimToken", "processingClaimToken",
                                             "#attempts", "retryCount",
                                             "#updatedAt", "updatedAt"
                                     )
@@ -164,6 +166,7 @@ public class DynamoJobRepository
                                             ":now", numberValue(now),
                                             ":maximumAttempts", numberValue(maximumAttempts),
                                             ":one", numberValue(1),
+                                            ":claimToken", stringValue(claimToken),
                                             ":updatedAt", stringValue(Instant.ofEpochSecond(now).toString())
                                     )
                             )
@@ -193,6 +196,50 @@ public class DynamoJobRepository
         }
     }
 
+    public void completeProcessing(String jobId, String claimToken, String resultJson) {
+        dynamoDbClient.updateItem(UpdateItemRequest.builder()
+                .tableName(tableName)
+                .key(jobKey(jobId))
+                .conditionExpression("#status = :processing AND #claimToken = :claimToken")
+                .updateExpression("SET #status = :done, #result = :result, #updatedAt = :updatedAt REMOVE #error, #lease, #claimToken")
+                .expressionAttributeNames(Map.of(
+                        "#status", "status",
+                        "#claimToken", "processingClaimToken",
+                        "#result", "resultJson",
+                        "#error", "errorMessage",
+                        "#lease", "processingLeaseUntilEpochSeconds",
+                        "#updatedAt", "updatedAt"))
+                .expressionAttributeValues(Map.of(
+                        ":processing", stringValue(JobStatus.PROCESSING.name()),
+                        ":done", stringValue(JobStatus.DONE.name()),
+                        ":claimToken", stringValue(claimToken),
+                        ":result", stringValue(resultJson),
+                        ":updatedAt", stringValue(Instant.now().toString())))
+                .build());
+    }
+
+    public void failProcessing(
+            String jobId, String claimToken, JobStatus status, String errorMessage) {
+        dynamoDbClient.updateItem(UpdateItemRequest.builder()
+                .tableName(tableName)
+                .key(jobKey(jobId))
+                .conditionExpression("#status = :processing AND #claimToken = :claimToken")
+                .updateExpression("SET #status = :status, #error = :error, #updatedAt = :updatedAt REMOVE #lease, #claimToken")
+                .expressionAttributeNames(Map.of(
+                        "#status", "status",
+                        "#claimToken", "processingClaimToken",
+                        "#error", "errorMessage",
+                        "#lease", "processingLeaseUntilEpochSeconds",
+                        "#updatedAt", "updatedAt"))
+                .expressionAttributeValues(Map.of(
+                        ":processing", stringValue(JobStatus.PROCESSING.name()),
+                        ":status", stringValue(status.name()),
+                        ":claimToken", stringValue(claimToken),
+                        ":error", stringValue(errorMessage),
+                        ":updatedAt", stringValue(Instant.now().toString())))
+                .build());
+    }
+
     @Override
     public boolean failExpiredProcessing(
             String jobId,
@@ -204,7 +251,7 @@ public class DynamoJobRepository
                     .tableName(tableName)
                     .key(jobKey(jobId))
                     .updateExpression(
-                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease")
+                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease, #claimToken")
                     .conditionExpression(
                             "((#status = :processing AND (attribute_not_exists(#lease) OR #lease <= :now)) OR #status = :pending) AND #attempts >= :maximumAttempts")
                     .expressionAttributeNames(Map.of(
@@ -212,6 +259,7 @@ public class DynamoJobRepository
                             "#errorMessage", "errorMessage",
                             "#updatedAt", "updatedAt",
                             "#lease", "processingLeaseUntilEpochSeconds",
+                            "#claimToken", "processingClaimToken",
                             "#attempts", "retryCount"))
                     .expressionAttributeValues(Map.of(
                             ":failed", stringValue(JobStatus.FAILED.name()),
@@ -238,14 +286,15 @@ public class DynamoJobRepository
                     .tableName(tableName)
                     .key(jobKey(jobId))
                     .updateExpression(
-                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease")
+                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease, #claimToken")
                     .conditionExpression(
                             "#status = :pending OR (#status = :processing AND (attribute_not_exists(#lease) OR #lease <= :now))")
                     .expressionAttributeNames(Map.of(
                             "#status", "status",
                             "#errorMessage", "errorMessage",
                             "#updatedAt", "updatedAt",
-                            "#lease", "processingLeaseUntilEpochSeconds"))
+                            "#lease", "processingLeaseUntilEpochSeconds",
+                            "#claimToken", "processingClaimToken"))
                     .expressionAttributeValues(Map.of(
                             ":failed", stringValue(JobStatus.FAILED.name()),
                             ":pending", stringValue(JobStatus.PENDING.name()),

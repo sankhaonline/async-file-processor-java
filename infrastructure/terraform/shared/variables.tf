@@ -13,6 +13,12 @@ variable "environment" {
   default = "dev"
 }
 
+variable "upload_cors_origin" {
+  type        = string
+  description = "Exact browser origin allowed to PUT presigned S3 multipart parts."
+  default     = "http://localhost:4200"
+}
+
 variable "retention_days" {
   type        = number
   description = "Days to retain uploaded files and DynamoDB job/idempotency records."

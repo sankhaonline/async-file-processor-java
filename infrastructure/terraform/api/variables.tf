@@ -13,6 +13,25 @@ variable "environment" {
   default = "dev"
 }
 
+variable "oidc_issuer_uri" {
+  type        = string
+  description = "OIDC issuer URI for Keycloak or Cognito; required when api_service is enabled."
+  default     = ""
+}
+
+variable "oidc_jwks_uri" {
+  type        = string
+  description = "Optional explicit JWKS URI. When blank, Spring discovers it from the issuer."
+  default     = ""
+}
+
+variable "oidc_audience" {
+  type        = string
+  description = "JWT audience accepted by the API."
+  default     = "fileprocessor-api"
+}
+
+
 variable "ui_origin" {
   type        = string
   description = "HTTPS browser origin served by CloudFront and allowed by the API."

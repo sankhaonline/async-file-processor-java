@@ -63,7 +63,18 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "uploads" {
       sse_algorithm = "AES256"
     }
   }
+}
 
+resource "aws_s3_bucket_cors_configuration" "uploads" {
+  bucket = aws_s3_bucket.uploads.id
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["PUT"]
+    allowed_origins = [var.upload_cors_origin]
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3600
+  }
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "uploads" {

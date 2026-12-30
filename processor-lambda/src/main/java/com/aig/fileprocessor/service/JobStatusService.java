@@ -35,13 +35,15 @@ public class JobStatusService {
     public ProcessingClaimResult claimForProcessing(
             String jobId,
             int maximumAttempts,
-            long leaseSeconds) {
+            long leaseSeconds,
+            String claimToken) {
 
         ProcessingClaimResult result =
                 jobRepository.claimForProcessing(
                         jobId,
                         maximumAttempts,
-                        leaseSeconds);
+                        leaseSeconds,
+                        claimToken);
 
         if (result == ProcessingClaimResult.CLAIMED) {
 
@@ -60,9 +62,8 @@ public class JobStatusService {
 
     public void markDone(
             String jobId,
-            FileProcessingResult result) {
-
-        Job job = getJob(jobId);
+            FileProcessingResult result,
+            String claimToken) {
 
         try {
 
@@ -70,7 +71,7 @@ public class JobStatusService {
                     objectMapper.writeValueAsString(
                             result);
 
-            job.setResultJson(resultJson);
+            jobRepository.completeProcessing(jobId, claimToken, resultJson);
 
         } catch (JsonProcessingException ex) {
 
@@ -78,13 +79,6 @@ public class JobStatusService {
                     "Failed to serialize processing result",
                     ex);
         }
-
-        job.setStatus(JobStatus.DONE);
-
-        job.setErrorMessage(null);
-        job.setProcessingLeaseUntilEpochSeconds(null);
-
-        jobRepository.update(job);
 
         LOGGER.info(
                 "Job moved to DONE. jobId={}",
@@ -94,26 +88,24 @@ public class JobStatusService {
     public void recordProcessingFailure(
             String jobId,
             String errorMessage,
-            int maximumAttempts) {
+            int maximumAttempts,
+            String claimToken) {
 
         Job job = getJob(jobId);
 
         int attemptCount = job.getRetryCount() == null
                 ? 0
                 : job.getRetryCount();
-        job.setStatus(attemptCount >= maximumAttempts
+        JobStatus status = attemptCount >= maximumAttempts
                 ? JobStatus.FAILED
-                : JobStatus.PENDING);
-        job.setErrorMessage(errorMessage);
-        job.setProcessingLeaseUntilEpochSeconds(null);
-
-        jobRepository.update(job);
+                : JobStatus.PENDING;
+        jobRepository.failProcessing(jobId, claimToken, status, errorMessage);
 
         LOGGER.warn(
                 "Processing attempt failed. jobId={}, attemptCount={}, status={}, error={}",
                 jobId,
                 attemptCount,
-                job.getStatus(),
+                status,
                 errorMessage);
     }
 

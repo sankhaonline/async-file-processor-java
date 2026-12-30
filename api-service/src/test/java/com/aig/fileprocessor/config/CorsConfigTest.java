@@ -25,13 +25,14 @@ class CorsConfigTest {
                 java.util.List.of("https://ui.example.test"),
                 cors.getAllowedOrigins());
         assertEquals(
-                java.util.List.of("GET", "POST", "OPTIONS"),
+                java.util.List.of("GET", "POST", "DELETE", "OPTIONS"),
                 cors.getAllowedMethods());
         assertEquals(
                 java.util.List.of(
                         "Content-Type",
                         "X-Idempotency-Key",
-                        "X-Correlation-Id"),
+                        "X-Correlation-Id",
+                        "Authorization"),
                 cors.getAllowedHeaders());
         assertEquals(
                 java.util.List.of("X-Correlation-Id"),

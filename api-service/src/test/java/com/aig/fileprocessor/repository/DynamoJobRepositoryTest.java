@@ -141,6 +141,37 @@ class DynamoJobRepositoryTest {
     }
 
     @Test
+    void reservationRecoveryChecksForInterveningProcessingAttempts() {
+        DynamoDbClient client = mock(DynamoDbClient.class);
+        DynamoJobRepository repository = new DynamoJobRepository(mockJobTable(), client, "jobs");
+        assertTrue(repository.resolveExpiredUpload("job-1", 123, true, 0));
+        assertTrue(repository.resolveExpiredUpload("job-1", 123, false, 1));
+        ArgumentCaptor<UpdateItemRequest> requests = ArgumentCaptor.forClass(UpdateItemRequest.class);
+        verify(client, org.mockito.Mockito.times(2)).updateItem(requests.capture());
+        for (var request : requests.getAllValues()) {
+            assertEquals("#status = :pending AND #reservation = :deadline AND #attempts = :attempts",
+                    request.conditionExpression());
+        }
+        assertEquals("0", requests.getAllValues().get(0).expressionAttributeValues().get(":attempts").n());
+        assertEquals("1", requests.getAllValues().get(1).expressionAttributeValues().get(":attempts").n());
+    }
+
+    @Test
+    void uploadRollbackRequiresAnUnprocessedPendingJob() {
+        DynamoDbClient client = mock(DynamoDbClient.class);
+        DynamoJobRepository repository = new DynamoJobRepository(mockJobTable(), client, "jobs");
+        assertTrue(repository.failUnprocessedUpload("job-1", "upload failed"));
+        ArgumentCaptor<UpdateItemRequest> request = ArgumentCaptor.forClass(UpdateItemRequest.class);
+        verify(client).updateItem(request.capture());
+        assertEquals("#status = :pending AND #attempts = :zero",
+                request.getValue().conditionExpression());
+
+        doThrow(ConditionalCheckFailedException.builder().build())
+                .when(client).updateItem(any(UpdateItemRequest.class));
+        assertEquals(false, repository.failUnprocessedUpload("job-1", "upload failed"));
+    }
+
+    @Test
     void reportsConditionalTimeoutUpdateOutcome() {
         DynamoDbClient client = mock(DynamoDbClient.class);
         DynamoJobRepository repository = new DynamoJobRepository(

@@ -5,6 +5,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.StringReader;
 import java.util.Map;
 
 public class JsonLinesProcessor
@@ -17,40 +21,40 @@ public class JsonLinesProcessor
     @Override
     public FileProcessingResult process(
             String content) {
+        return process(new StringReader(content));
+    }
 
+    public FileProcessingResult process(Reader content) {
         long valid = 0;
         long invalid = 0;
+        int total = 0;
+        try {
+            BufferedReader reader = content instanceof BufferedReader buffered
+                    ? buffered : new BufferedReader(content);
+            String line;
+            while ((line = reader.readLine()) != null) {
+                total++;
 
-        String[] lines =
-                content.lines().toArray(String[]::new);
-
-        for (String line : lines) {
-
-            try {
-
-                JsonNode node =
-                        mapper.readTree(line);
-
-                if (JsonRecordValidator.isValid(node)) {
-
-                    valid++;
-
-                } else {
-
+                try {
+                    JsonNode node = mapper.readTree(line);
+                    if (JsonRecordValidator.isValid(node)) {
+                        valid++;
+                    } else {
+                        invalid++;
+                    }
+                } catch (Exception e) {
                     invalid++;
                 }
-
-            } catch (Exception e) {
-
-                invalid++;
             }
+        } catch (IOException exception) {
+            throw new ProcessingException("JSON Lines processing failed", exception);
         }
 
         return new FileProcessingResult(
                 "JSONL",
                 Map.of(
                         "totalRecords",
-                        lines.length,
+                        total,
 
                         "validRecords",
                         valid,

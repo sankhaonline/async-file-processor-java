@@ -5,6 +5,9 @@ import com.aig.fileprocessor.model.JobStatus;
 import com.aig.fileprocessor.exception.JobNotFoundException;
 import com.aig.fileprocessor.repository.JobRepository;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -21,6 +24,35 @@ import static org.mockito.Mockito.when;
 class JobServiceImplTest {
 
     @Test
+    void hidesJobsOwnedByAnotherSubject() {
+        JobRepository repository = mock(JobRepository.class);
+        when(repository.findByIdAndOwner("job", "owner-b")).thenReturn(Optional.empty());
+
+        assertThrows(JobNotFoundException.class,
+                () -> new JobServiceImpl(repository, 2, mock(S3Client.class), "bucket", "")
+                        .getJob("job", "owner-b"));
+        verify(repository, never()).findById("job");
+    }
+
+    @Test
+    void reconcilesExpiredUploadDuringStatusLookup() {
+        JobRepository repository = mock(JobRepository.class);
+        S3Client s3 = mock(S3Client.class);
+        Job reserved = Job.create("job", "input.txt", "corr", "key", 1);
+        reserved.setUploadReservationUntilEpochSeconds(1L);
+        Job failed = new Job();
+        failed.setJobId("job");
+        failed.setStatus(JobStatus.FAILED);
+        when(repository.findById("job")).thenReturn(Optional.of(reserved), Optional.of(failed));
+        when(s3.headObject(org.mockito.ArgumentMatchers.any(HeadObjectRequest.class)))
+                .thenThrow(S3Exception.builder().statusCode(404).build());
+
+        assertEquals(JobStatus.FAILED,
+                new JobServiceImpl(repository, 2, s3, "bucket", "").getJob("job").status());
+        verify(repository).resolveExpiredUpload("job", 1, true, 0);
+    }
+
+    @Test
     void returnsStoredResultAndErrorForACompletedJob() {
         JobRepository repository = mock(JobRepository.class);
         Job done = new Job();
@@ -29,7 +61,7 @@ class JobServiceImplTest {
         done.setResultJson("{\"count\":4}");
         when(repository.findById("job-done")).thenReturn(Optional.of(done));
 
-        var response = new JobServiceImpl(repository, 2).getJob("job-done");
+        var response = new JobServiceImpl(repository, 2, mock(S3Client.class), "bucket", "").getJob("job-done");
 
         assertEquals(JobStatus.DONE, response.status());
         assertEquals(4, response.result().get("count").asInt());
@@ -59,7 +91,7 @@ class JobServiceImplTest {
                 anyLong(),
                 eq(3))).thenReturn(true);
 
-        JobServiceImpl service = new JobServiceImpl(repository, 2);
+        JobServiceImpl service = new JobServiceImpl(repository, 2, mock(S3Client.class), "bucket", "");
         var response = service.getJob("job-1");
 
         assertEquals(JobStatus.FAILED, response.status());
@@ -88,7 +120,7 @@ class JobServiceImplTest {
                 .thenReturn(Optional.empty());
         when(repository.findById("invalid"))
                 .thenReturn(Optional.of(invalid));
-        JobServiceImpl service = new JobServiceImpl(repository, 2);
+        JobServiceImpl service = new JobServiceImpl(repository, 2, mock(S3Client.class), "bucket", "");
 
         assertEquals(
                 JobStatus.PROCESSING,

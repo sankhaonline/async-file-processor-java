@@ -8,6 +8,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.StringReader;
 
 public class TextFileProcessor
         implements FileProcessor {
@@ -19,14 +23,25 @@ public class TextFileProcessor
     @Override
     public FileProcessingResult process(
             String content) {
+        return process(new StringReader(content));
+    }
 
-        Matcher matcher =
-                WORD_PATTERN.matcher(content.toLowerCase(Locale.ROOT));
+    public FileProcessingResult process(Reader content) {
         Map<String, Long> frequency = new HashMap<>();
         long wordCount = 0;
-        while (matcher.find()) {
-            frequency.merge(matcher.group(), 1L, Long::sum);
-            wordCount++;
+        try {
+            BufferedReader reader = content instanceof BufferedReader buffered
+                    ? buffered : new BufferedReader(content);
+            String line;
+            while ((line = reader.readLine()) != null) {
+                Matcher matcher = WORD_PATTERN.matcher(line.toLowerCase(Locale.ROOT));
+                while (matcher.find()) {
+                    frequency.merge(matcher.group(), 1L, Long::sum);
+                    wordCount++;
+                }
+            }
+        } catch (IOException exception) {
+            throw new ProcessingException("Text processing failed", exception);
         }
 
         Map<String, Long> topTokens = new LinkedHashMap<>();

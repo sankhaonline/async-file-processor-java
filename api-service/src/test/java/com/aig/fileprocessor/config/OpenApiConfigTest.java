@@ -19,5 +19,8 @@ class OpenApiConfigTest {
                 "engineering@aig.com",
                 openApi.getInfo().getContact().getEmail());
         assertEquals("MIT License", openApi.getInfo().getLicense().getName());
+        assertEquals("bearer",
+                openApi.getComponents().getSecuritySchemes().get("bearerAuth").getScheme());
+        assertEquals(1, openApi.getSecurity().size());
     }
 }

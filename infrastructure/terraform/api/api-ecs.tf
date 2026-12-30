@@ -346,6 +346,17 @@ resource "aws_ecs_task_definition" "api" {
     name = "scratch"
   }
 
+  lifecycle {
+    precondition {
+      condition     = var.oidc_issuer_uri != ""
+      error_message = "Set oidc_issuer_uri to the Keycloak or Cognito issuer before enabling api_service."
+    }
+    precondition {
+      condition     = var.oidc_audience != ""
+      error_message = "Set oidc_audience before enabling api_service."
+    }
+  }
+
   container_definitions = jsonencode([
     {
       name                   = "api-service"
@@ -385,6 +396,18 @@ resource "aws_ecs_task_definition" "api" {
         {
           name  = "APP_RETENTION_DAYS"
           value = tostring(data.terraform_remote_state.shared.outputs.retention_days)
+        },
+        {
+          name  = "APP_OIDC_ISSUER_URI"
+          value = var.oidc_issuer_uri
+        },
+        {
+          name  = "APP_OIDC_JWKS_URI"
+          value = var.oidc_jwks_uri
+        },
+        {
+          name  = "APP_OIDC_AUDIENCE"
+          value = var.oidc_audience
         }
       ]
       logConfiguration = {

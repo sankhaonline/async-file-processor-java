@@ -15,11 +15,12 @@ public class CorsConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
                 .allowedOrigins(allowedOrigin)
-                .allowedMethods("GET", "POST", "OPTIONS")
+                .allowedMethods("GET", "POST", "DELETE", "OPTIONS")
                 .allowedHeaders(
                         "Content-Type",
                         "X-Idempotency-Key",
-                        "X-Correlation-Id")
+                        "X-Correlation-Id",
+                        "Authorization")
                 .exposedHeaders("X-Correlation-Id")
                 .maxAge(3600);
     }

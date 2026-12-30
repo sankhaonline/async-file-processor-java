@@ -83,6 +83,95 @@ public class DynamoJobRepository implements JobRepository {
     }
 
     @Override
+    public boolean finishUploadReservation(String jobId, long deadline) {
+        try {
+            dynamoDbClient.updateItem(UpdateItemRequest.builder()
+                    .tableName(tableName)
+                    .key(Map.of("PK", stringAttribute("JOB#" + jobId), "SK", stringAttribute(METADATA_SK)))
+                    .updateExpression("REMOVE #reservation")
+                    .conditionExpression("#reservation = :deadline AND #status <> :failed")
+                    .expressionAttributeNames(Map.of(
+                            "#reservation", "uploadReservationUntilEpochSeconds",
+                            "#status", "status"))
+                    .expressionAttributeValues(Map.of(
+                            ":deadline", numberAttribute(deadline),
+                            ":failed", stringAttribute("FAILED")))
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean resolveExpiredUpload(String jobId, long deadline, boolean missing, int retryCount) {
+        var request = UpdateItemRequest.builder()
+                .tableName(tableName)
+                .key(Map.of("PK", stringAttribute("JOB#" + jobId), "SK", stringAttribute(METADATA_SK)))
+                .conditionExpression("#status = :pending AND #reservation = :deadline AND #attempts = :attempts");
+        if (missing) {
+            request.updateExpression("SET #status = :failed, #error = :message, #updatedAt = :updatedAt REMOVE #reservation")
+                    .expressionAttributeNames(Map.of(
+                            "#status", "status",
+                            "#reservation", "uploadReservationUntilEpochSeconds",
+                            "#attempts", "retryCount",
+                            "#error", "errorMessage",
+                            "#updatedAt", "updatedAt"))
+                    .expressionAttributeValues(Map.of(
+                            ":pending", stringAttribute("PENDING"),
+                            ":deadline", numberAttribute(deadline),
+                            ":attempts", numberAttribute(retryCount),
+                            ":failed", stringAttribute("FAILED"),
+                            ":message", stringAttribute("Upload reservation expired before the object was available"),
+                            ":updatedAt", stringAttribute(Instant.now().toString())));
+        } else {
+            request.updateExpression("REMOVE #reservation")
+                    .expressionAttributeNames(Map.of(
+                            "#status", "status",
+                            "#reservation", "uploadReservationUntilEpochSeconds",
+                            "#attempts", "retryCount"))
+                    .expressionAttributeValues(Map.of(
+                            ":pending", stringAttribute("PENDING"),
+                            ":deadline", numberAttribute(deadline),
+                            ":attempts", numberAttribute(retryCount)));
+        }
+        try {
+            dynamoDbClient.updateItem(request.build());
+            return true;
+        } catch (ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean failUnprocessedUpload(String jobId, String message) {
+        try {
+            dynamoDbClient.updateItem(UpdateItemRequest.builder()
+                    .tableName(tableName)
+                    .key(Map.of(
+                            "PK", stringAttribute("JOB#" + jobId),
+                            "SK", stringAttribute(METADATA_SK)))
+                    .conditionExpression("#status = :pending AND #attempts = :zero")
+                    .updateExpression("SET #status = :failed, #error = :message, #updatedAt = :updatedAt")
+                    .expressionAttributeNames(Map.of(
+                            "#status", "status",
+                            "#attempts", "retryCount",
+                            "#error", "errorMessage",
+                            "#updatedAt", "updatedAt"))
+                    .expressionAttributeValues(Map.of(
+                            ":pending", stringAttribute("PENDING"),
+                            ":failed", stringAttribute("FAILED"),
+                            ":zero", numberAttribute(0),
+                            ":message", stringAttribute(message),
+                            ":updatedAt", stringAttribute(Instant.now().toString())))
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException ex) {
+            return false;
+        }
+    }
+
+    @Override
     public boolean failExpiredProcessing(
             String jobId,
             long nowEpochSeconds,
@@ -95,7 +184,7 @@ public class DynamoJobRepository implements JobRepository {
                             "PK", stringAttribute("JOB#" + jobId),
                             "SK", stringAttribute(METADATA_SK)))
                     .updateExpression(
-                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease")
+                            "SET #status = :failed, #errorMessage = :message, #updatedAt = :updatedAt REMOVE #lease, #claimToken")
                     .conditionExpression(
                             "#status = :processing AND (attribute_not_exists(#lease) OR #lease <= :now) AND #attempts >= :maximumAttempts")
                     .expressionAttributeNames(Map.of(
@@ -103,6 +192,7 @@ public class DynamoJobRepository implements JobRepository {
                             "#errorMessage", "errorMessage",
                             "#updatedAt", "updatedAt",
                             "#lease", "processingLeaseUntilEpochSeconds",
+                            "#claimToken", "processingClaimToken",
                             "#attempts", "retryCount"))
                     .expressionAttributeValues(Map.of(
                             ":failed", stringAttribute("FAILED"),
@@ -133,7 +223,8 @@ public class DynamoJobRepository implements JobRepository {
         }
         job.setUpdatedAt(now);
 
-        String mappingPk = idempotencyPartitionKey(job.getIdempotencyKey());
+        String mappingPk = idempotencyPartitionKey(
+                job.getOwnerId(), job.getIdempotencyKey());
         Map<String, AttributeValue> mappingItem = Map.of(
                 "PK", stringAttribute(mappingPk),
                 "SK", stringAttribute(METADATA_SK),
@@ -170,7 +261,7 @@ public class DynamoJobRepository implements JobRepository {
             return Optional.empty();
         } catch (TransactionCanceledException exception) {
             Optional<Job> existing = findExistingForIdempotencyKey(
-                    job.getIdempotencyKey());
+                    job.getOwnerId(), job.getIdempotencyKey());
             if (existing.isPresent()) {
                 return existing;
             }
@@ -179,11 +270,15 @@ public class DynamoJobRepository implements JobRepository {
     }
 
     private Optional<Job> findExistingForIdempotencyKey(String idempotencyKey) {
+        return findExistingForIdempotencyKey(null, idempotencyKey);
+    }
+
+    private Optional<Job> findExistingForIdempotencyKey(String ownerId, String idempotencyKey) {
         var mapping = dynamoDbClient.getItem(request -> request
                 .tableName(tableName)
                 .consistentRead(true)
                 .key(Map.of(
-                        "PK", stringAttribute(idempotencyPartitionKey(idempotencyKey)),
+                        "PK", stringAttribute(idempotencyPartitionKey(ownerId, idempotencyKey)),
                         "SK", stringAttribute(METADATA_SK))));
 
         if (!mapping.hasItem()) {
@@ -207,10 +302,12 @@ public class DynamoJobRepository implements JobRepository {
         return AttributeValue.builder().n(Long.toString(value)).build();
     }
 
-    private static String idempotencyPartitionKey(String idempotencyKey) {
+    private static String idempotencyPartitionKey(String ownerId, String idempotencyKey) {
         try {
+            String owner = ownerId == null ? "" : ownerId;
+            String scopedKey = owner.length() + ":" + owner + idempotencyKey;
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(idempotencyKey.getBytes(StandardCharsets.UTF_8));
+                    .digest(scopedKey.getBytes(StandardCharsets.UTF_8));
             return "IDEMPOTENCY#" + HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);

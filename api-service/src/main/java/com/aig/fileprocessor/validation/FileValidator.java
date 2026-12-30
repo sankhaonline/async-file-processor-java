@@ -4,8 +4,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Component
 public class FileValidator {
@@ -32,11 +39,20 @@ public class FileValidator {
             );
 
     private final long maxFileSizeBytes;
+    private final long maxLargeFileSizeBytes;
 
+    @Autowired
     public FileValidator(
             @Value("${app.upload.max-file-size-bytes:9437184}")
-            long maxFileSizeBytes) {
+            long maxFileSizeBytes,
+            @Value("${app.upload.max-large-file-size-bytes:1073741824}")
+            long maxLargeFileSizeBytes) {
         this.maxFileSizeBytes = maxFileSizeBytes;
+        this.maxLargeFileSizeBytes = maxLargeFileSizeBytes;
+    }
+
+    FileValidator(long maxFileSizeBytes) {
+        this(maxFileSizeBytes, maxFileSizeBytes);
     }
 
     public void validate(MultipartFile file) {
@@ -50,14 +66,37 @@ public class FileValidator {
                 file.getContentType(),
                 file.getSize(),
                 false);
+        validateUtf8(file);
+    }
+
+    private void validateUtf8(MultipartFile file) {
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(file.getBytes()));
+        } catch (CharacterCodingException exception) {
+            throw new IllegalArgumentException(
+                    "File content must be valid UTF-8", exception);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(
+                    "Unable to read uploaded file", exception);
+        }
     }
 
     public void validateMetadata(
             String fileName,
             String contentType,
             long fileSizeBytes) {
+        validateMetadata(fileName, contentType, fileSizeBytes, maxLargeFileSizeBytes);
+    }
 
-        validateMetadata(fileName, contentType, fileSizeBytes, true);
+    private void validateMetadata(
+            String fileName,
+            String contentType,
+            long fileSizeBytes,
+            long maximum) {
+        validateMetadata(fileName, contentType, fileSizeBytes, true, maximum);
     }
 
     private void validateMetadata(
@@ -65,16 +104,25 @@ public class FileValidator {
             String contentType,
             long fileSizeBytes,
             boolean requireContentType) {
+        validateMetadata(
+                fileName, contentType, fileSizeBytes, requireContentType, maxFileSizeBytes);
+    }
 
+    private void validateMetadata(
+            String fileName,
+            String contentType,
+            long fileSizeBytes,
+            boolean requireContentType,
+            long maximum) {
         if (fileSizeBytes <= 0) {
             throw new IllegalArgumentException("File cannot be empty");
         }
 
-        if (fileSizeBytes > maxFileSizeBytes) {
+        if (fileSizeBytes > maximum) {
             throw new IllegalArgumentException(
                     String.format(
                             "File size exceeds maximum allowed size of %d bytes",
-                            maxFileSizeBytes));
+                            maximum));
         }
 
         validateFileName(fileName);

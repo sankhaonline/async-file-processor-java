@@ -134,7 +134,7 @@ A Java 25 Lambda is invoked by S3 `ObjectCreated:*` events. It reads the object,
 ### Rationale
 
 - Processing is asynchronous and does not need a continuously running worker.
-- Lambda naturally scales with bursts and is suitable for the bounded 9 MiB workload.
+- Lambda naturally scales with bursts, while both direct and multipart inputs are read as streams.
 - Lambda is economical for a demonstration/reference workload because idle time is not billed.
 - Separating processing from the API keeps HTTP latency tied to upload and persistence rather than parsing.
 - CSV amounts use decimal notation only, and tied top text tokens are selected in lexical order so processor results remain compatible with the Node implementation.
@@ -149,7 +149,7 @@ A Java 25 Lambda is invoked by S3 `ObjectCreated:*` events. It reads the object,
 
 S3 event delivery is at least once. The processor uses a conditional DynamoDB claim and a 70-second lease to prevent duplicate concurrent processing. The Lambda timeout is 60 seconds. The initial attempt plus two asynchronous retries is deliberately bounded; the event age limit is one hour. Reserved concurrency defaults to five processor executions and two failure-handler executions to limit burst consumption of account concurrency and bound processing cost. Increase these caps only after measuring throughput; throttled asynchronous events are retried and can accumulate age.
 
-In-memory parsing is not intended for large files. A larger-file redesign should use streaming, chunking, Step Functions, Batch, or another durable workflow.
+CSV, JSON, JSONL, and text processors consume the S3 object incrementally. Direct uploads are still bounded to 9 MiB, but presigned multipart uploads can reach 1 GiB without placing the payload in API or Lambda memory.
 
 ## 5. Use a second Lambda and SQS for exhausted failures
 
@@ -318,7 +318,7 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 
 ### Known gaps
 
-The reference deployment has no end-user authentication/authorization, WAF, request throttling policy, autoscaling configuration, or dashboards. It must not be exposed as a public production upload service without these controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions runs build/test, Dependency-Check with a CVSS 7.0 failure threshold, Terraform validation, and Trivy image scans. Configure the optional `NVD_API_KEY` Actions secret to reduce NVD feed update latency and rate limiting; without it the dependency scan still runs but may be slow. Fixable HIGH/CRITICAL image findings fail CI; a second non-blocking scan logs all HIGH/CRITICAL findings, including unfixed ones, for review. Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
+The reference deployment includes OIDC bearer authentication and owner-scoped upload/job access. It still has no WAF, request throttling policy, autoscaling configuration, or dashboards. Production use requires provisioned issuer values and the remaining abuse controls. ECS task security groups retain broad outbound access through the NAT gateway to keep the test topology simple; production egress restriction would require VPC endpoints or another controlled egress layer, with additional cost and configuration. GitHub Actions runs build/test, Dependency-Check with a CVSS 7.0 failure threshold, Terraform validation, and Trivy image scans. Configure the optional `NVD_API_KEY` Actions secret to reduce NVD feed update latency and rate limiting; without it the dependency scan still runs but may be slow. Fixable HIGH/CRITICAL image findings fail CI; a second non-blocking scan logs all HIGH/CRITICAL findings, including unfixed ones, for review. Dependabot also tracks GitHub Actions. Infrastructure deployment promotion and rollback remain operator-run.
 
 The Java API's catch-all exception handler currently returns a generic 500 without logging the exception. This avoids returning internal details, but unhandled API failures may lack useful server-side diagnostics; add correlation-ID-linked error logging before production use. Both backends also persist exception messages as job `errorMessage` values and return them through job-status lookups. That is useful for the reference UI, but may expose provider or implementation details; a public deployment should return client-safe error codes/messages and keep detailed causes in correlated server-side logs.
 
@@ -352,32 +352,30 @@ ALB, Fargate, NAT, and public IPv4 charges continue while provisioned, even at l
 
 ### Authentication and authorization
 
-Authentication is intentionally not implemented in this reference release. The public ALB currently protects neither upload nor job-result access; a caller with a job ID can request that job. CORS is not a substitute for identity or authorization.
+All upload and job-result operations require an OIDC JWT. The API derives the stable owner from issuer plus `sub`, persists it on jobs, and checks it for direct uploads, multipart lifecycle operations, and job lookups. Keycloak-compatible OIDC and Cognito token settings are supported. CORS remains a browser policy, not authentication.
 
 Before public production use:
 
-1. authenticate users with Cognito, OIDC, or the organization's identity provider;
-2. associate each job with a stable user/tenant subject;
-3. authorize `GET /jobs/{jobId}` against that owner rather than relying on UUID secrecy;
-4. add upload quotas, per-principal rate limits, and WAF/bot controls;
-5. define administrative/DLQ access separately from end-user access.
+1. provision the issuer, audience/client ID, browser client, and deployed callback/sign-out URLs;
+2. add upload quotas, per-principal rate limits, and WAF/bot controls;
+3. define administrative/DLQ access separately from end-user access;
+4. benchmark the largest supported files in the deployed Lambda resource profile.
 
 ### Presigned S3 uploads for 300 MB to 1 GB
 
-The current 9 MiB direct multipart path should not be enlarged to 300 MB or 1 GB. API Gateway, ALB, Spring multipart buffering, Fargate memory, Lambda memory, and in-memory parsers would all become unsuitable constraints.
+The direct multipart path remains capped at 9 MiB. Files above it use an owner-scoped S3 multipart session and can reach 1 GiB without traversing API Gateway, ALB, or Spring/Fargate buffering.
 
-A future large-file design should:
+The implemented large-file design:
 
 1. authenticate and authorize the caller;
 2. create a `PENDING` upload session/job;
-3. return a short-lived, content-length/content-type-constrained presigned S3 URL or multipart-upload part URLs;
+3. returns short-lived S3 multipart part URLs;
 4. have the browser upload directly to S3 rather than through Spring/Fargate/API Gateway;
 5. require the client to confirm completion, and use the final S3 event as the authoritative processing trigger;
-6. validate object metadata, expected size/checksum, MIME type, and ownership before processing;
-7. use streaming or multipart/chunk processing in an ECS/Batch/Step Functions worker instead of loading the whole file in Lambda memory;
-8. define checksum/deduplication, retention, cancellation, malware scanning, and abandoned-multipart cleanup.
+6. validates metadata, declared size, MIME type, and ownership;
+7. streams supported formats from S3 without loading the whole file in Lambda memory.
 
-This design reduces API bandwidth and memory usage but introduces presigned URL creation, upload-session state, resumability, and stronger object-validation requirements.
+Checksums, malware scanning, deduplication, and client-side resumability remain explicit production policy choices.
 
 ## Frequently asked questions
 
@@ -490,7 +488,7 @@ Fourteen days balances short-term debugging and testing cost. It is not appropri
 
 Alarms can be visible in CloudWatch without requiring a topic. Supplying an existing SNS topic keeps notification delivery and incident ownership outside this project and avoids assuming one global paging/email destination.
 
-### Why are there no authentication, WAF, rate limiting, or autoscaling rules?
+### Why are there no WAF, rate limiting, or autoscaling rules?
 
 Those controls depend on the intended audience, threat model, abuse budget, and traffic profile. The repository is a reference implementation, not a complete public service. They must be designed before internet-facing production use rather than filled with arbitrary defaults.
 
@@ -503,10 +501,10 @@ GitHub Actions runs tests/builds, OWASP Dependency-Check with a CVSS 7.0 failure
 Re-evaluate these decisions if:
 
 - File size or duration exceeds Lambda's current bounded processing model.
-- The system requires authentication, tenant isolation, malware scanning, or stronger upload controls.
+- The system requires malware scanning, checksums, or stronger upload controls.
 - A different legal/compliance retention period replaces the default 30-day policy.
 - Authentication, authorization, quotas, and abuse controls are required for public use.
-- Uploads move above the direct-upload limit and require presigned S3 multipart upload.
+- Large-file production benchmarks exceed the selected Lambda timeout or memory profile.
 - Idempotency keys must expire after a defined window.
 - Traffic requires autoscaling, multi-AZ egress resilience, or multi-task minimum capacity.
 - Deployment frequency or Layer compatibility becomes difficult; consider automating artifact build/versioning in CI/CD.

@@ -10,7 +10,25 @@ public interface JobRepository {
 
     Optional<Job> findById(String jobId);
 
+    default Optional<Job> findByIdAndOwner(String jobId, String ownerId) {
+        return findById(jobId)
+                .filter(job -> ownerId != null && ownerId.equals(job.getOwnerId()));
+    }
+
     Job update(Job job);
+
+    default boolean failUnprocessedUpload(String jobId, String message) {
+        throw new UnsupportedOperationException(
+                "Atomic upload rollback is not supported");
+    }
+
+    default boolean finishUploadReservation(String jobId, long deadline) {
+        throw new UnsupportedOperationException("Upload reservation finalization is not supported");
+    }
+
+    default boolean resolveExpiredUpload(String jobId, long deadline, boolean missing, int retryCount) {
+        throw new UnsupportedOperationException("Upload reservation recovery is not supported");
+    }
 
     Optional<Job> findByIdempotencyKey(
             String idempotencyKey);

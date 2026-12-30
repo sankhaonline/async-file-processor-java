@@ -64,7 +64,7 @@ class DynamoJobRepositoryTest {
                 .thenReturn(UpdateItemResponse.builder().build());
         assertEquals(
                 ProcessingClaimResult.CLAIMED,
-                fixture.repository().claimForProcessing("job-1", 3, 70L));
+                fixture.repository().claimForProcessing("job-1", 3, 70L, "token"));
 
         doThrow(ConditionalCheckFailedException.builder().build())
                 .when(fixture.client())
@@ -76,13 +76,13 @@ class DynamoJobRepositoryTest {
         when(fixture.table().getItem(any(Consumer.class))).thenReturn(active);
         assertEquals(
                 ProcessingClaimResult.IN_PROGRESS,
-                fixture.repository().claimForProcessing("job-2", 3, 70L));
+                fixture.repository().claimForProcessing("job-2", 3, 70L, "token"));
 
         when(fixture.table().getItem(any(Consumer.class)))
                 .thenReturn(job(JobStatus.DONE));
         assertEquals(
                 ProcessingClaimResult.TERMINAL,
-                fixture.repository().claimForProcessing("job-3", 3, 70L));
+                fixture.repository().claimForProcessing("job-3", 3, 70L, "token"));
     }
 
     @Test
@@ -98,7 +98,7 @@ class DynamoJobRepositoryTest {
 
         assertEquals(
                 ProcessingClaimResult.TERMINAL,
-                fixture.repository().claimForProcessing("job-4", 3, 70L));
+                fixture.repository().claimForProcessing("job-4", 3, 70L, "token"));
 
         doThrow(ConditionalCheckFailedException.builder().build())
                 .when(fixture.client())
@@ -106,7 +106,7 @@ class DynamoJobRepositoryTest {
                         software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest.class));
         assertEquals(
                 ProcessingClaimResult.IN_PROGRESS,
-                fixture.repository().claimForProcessing("job-5", 3, 70L));
+                fixture.repository().claimForProcessing("job-5", 3, 70L, "token"));
     }
 
     @Test
@@ -120,7 +120,7 @@ class DynamoJobRepositoryTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> fixture.repository().claimForProcessing("missing", 3, 70L));
+                () -> fixture.repository().claimForProcessing("missing", 3, 70L, "token"));
         assertFalse(
                 fixture.repository().failExpiredProcessing("job-1", 10L, 3));
         assertFalse(
@@ -128,6 +128,28 @@ class DynamoJobRepositoryTest {
                         "job-1",
                         "failure",
                         10L));
+    }
+
+    @Test
+    void rejectsCompletionAndFailureFromAStaleClaim() {
+        TestRepository fixture = createRepository();
+        doThrow(ConditionalCheckFailedException.builder().build())
+                .when(fixture.client())
+                .updateItem(any(
+                        software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest.class));
+
+        assertThrows(ConditionalCheckFailedException.class,
+                () -> fixture.repository().completeProcessing("job-1", "stale", "{}"));
+        assertThrows(ConditionalCheckFailedException.class,
+                () -> fixture.repository().failProcessing("job-1", "stale", JobStatus.PENDING, "late"));
+        var requests = org.mockito.ArgumentCaptor.forClass(
+                software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest.class);
+        verify(fixture.client(), org.mockito.Mockito.times(2)).updateItem(requests.capture());
+        for (var request : requests.getAllValues()) {
+            assertEquals("#status = :processing AND #claimToken = :claimToken",
+                    request.conditionExpression());
+            assertEquals("stale", request.expressionAttributeValues().get(":claimToken").s());
+        }
     }
 
     @Test

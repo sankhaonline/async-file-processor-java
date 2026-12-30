@@ -20,6 +20,10 @@ public class Job {
 
     private String idempotencyKey;
 
+    private String ownerId;
+
+    private String multipartUploadId;
+
     private JobStatus status;
 
     private String errorMessage;
@@ -35,6 +39,8 @@ public class Job {
     private Long fileSizeBytes;
 
     private Long processingLeaseUntilEpochSeconds;
+
+    private Long uploadReservationUntilEpochSeconds;
 
     private Long expiresAtEpochSeconds;
 
@@ -101,6 +107,22 @@ public class Job {
             String idempotencyKey) {
 
         this.idempotencyKey = idempotencyKey;
+    }
+
+    public String getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(String ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getMultipartUploadId() {
+        return multipartUploadId;
+    }
+
+    public void setMultipartUploadId(String multipartUploadId) {
+        this.multipartUploadId = multipartUploadId;
     }
 
     public JobStatus getStatus() {
@@ -177,6 +199,14 @@ public class Job {
         return expiresAtEpochSeconds;
     }
 
+    public Long getUploadReservationUntilEpochSeconds() {
+        return uploadReservationUntilEpochSeconds;
+    }
+
+    public void setUploadReservationUntilEpochSeconds(Long deadline) {
+        this.uploadReservationUntilEpochSeconds = deadline;
+    }
+
     public void setExpiresAtEpochSeconds(Long expiresAtEpochSeconds) {
         this.expiresAtEpochSeconds = expiresAtEpochSeconds;
     }
@@ -189,6 +219,16 @@ public class Job {
             String fileName,
             String correlationId,
             String idempotencyKey,
+            long fileSizeBytes) {
+        return create(jobId, fileName, correlationId, idempotencyKey, null, fileSizeBytes);
+    }
+
+    public static Job create(
+            String jobId,
+            String fileName,
+            String correlationId,
+            String idempotencyKey,
+            String ownerId,
             long fileSizeBytes) {
 
         Job job = new Job();
@@ -203,6 +243,7 @@ public class Job {
 
         job.setIdempotencyKey(
                 idempotencyKey);
+        job.setOwnerId(ownerId);
 
         job.setRetryCount(0);
         job.setFileSizeBytes(fileSizeBytes);
@@ -226,6 +267,7 @@ public class Job {
                 ", jobId='" + jobId + '\'' +
                 ", fileName='" + fileName + '\'' +
                 ", correlationId='" + correlationId + '\'' +
+                ", ownerId='" + ownerId + '\'' +
                 ", status=" + status +
                 ", errorMessage='" + errorMessage + '\'' +
                 ", resultJson='" + resultJson + '\'' +

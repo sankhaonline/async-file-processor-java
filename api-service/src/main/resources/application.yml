@@ -12,12 +12,20 @@ spring:
       max-request-size: 10MB
 
 app:
+  oidc:
+    issuer-uri: ${APP_OIDC_ISSUER_URI:http://localhost:8081/realms/fileprocessor}
+    jwks-uri: ${APP_OIDC_JWKS_URI:}
+    audience: ${APP_OIDC_AUDIENCE:fileprocessor-api}
   processing:
     max-retries: 2
   cors:
     allowed-origin: ${APP_CORS_ALLOWED_ORIGIN:http://localhost:4200}
   upload:
     max-file-size-bytes: 9437184
+    max-large-file-size-bytes: 1073741824
+    multipart-reservation-seconds: 86400
+    multipart-part-size-bytes: 10485760
+    presign-duration-seconds: 900
   s3:
     bucket: ${APP_S3_BUCKET}
 

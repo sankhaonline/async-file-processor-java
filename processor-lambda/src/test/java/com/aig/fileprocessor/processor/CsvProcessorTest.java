@@ -3,11 +3,33 @@ package com.aig.fileprocessor.processor;
 import com.aig.fileprocessor.model.FileProcessingResult;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
+import java.io.Reader;
+import java.io.StringReader;
+import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CsvProcessorTest {
+
+    @Test
+    void processesCsvFromAReaderAndRejectsReadErrors() {
+        var processor = new CsvProcessor();
+        assertEquals(
+                processor.process("amount\n1\n2\n").getMetrics(),
+                processor.process(new StringReader("amount\n1\n2\n")).getMetrics());
+        Reader failingReader = new Reader() {
+            @Override
+            public int read(char[] buffer, int offset, int length) throws IOException {
+                throw new IOException("read failed");
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        assertThrows(ProcessingException.class, () -> processor.process(failingReader));
+    }
 
     @Test
     void countsNonFiniteAmountsAsInvalidWithoutAffectingAggregates() {
@@ -18,8 +40,8 @@ class CsvProcessorTest {
         assertEquals(3L, result.getMetrics().get("rowCount"));
         assertEquals(1L, result.getMetrics().get("validRows"));
         assertEquals(2L, result.getMetrics().get("invalidRows"));
-        assertEquals(new BigDecimal("10"), result.getMetrics().get("sum"));
-        assertEquals(new BigDecimal("10"), result.getMetrics().get("average"));
+        assertEquals("10", result.getMetrics().get("sum"));
+        assertEquals("10", result.getMetrics().get("average"));
     }
 
     @Test
@@ -34,8 +56,8 @@ class CsvProcessorTest {
         assertEquals(3L, result.getMetrics().get("rowCount"));
         assertEquals(1L, result.getMetrics().get("validRows"));
         assertEquals(2L, result.getMetrics().get("invalidRows"));
-        assertEquals(new BigDecimal("10"), result.getMetrics().get("sum"));
-        assertEquals(new BigDecimal("10"), result.getMetrics().get("average"));
+        assertEquals("10", result.getMetrics().get("sum"));
+        assertEquals("10", result.getMetrics().get("average"));
     }
 
     @Test
@@ -47,8 +69,8 @@ class CsvProcessorTest {
         assertEquals(3L, result.getMetrics().get("rowCount"));
         assertEquals(1L, result.getMetrics().get("validRows"));
         assertEquals(2L, result.getMetrics().get("invalidRows"));
-        assertEquals(new BigDecimal("15"), result.getMetrics().get("sum"));
-        assertEquals(new BigDecimal("15"), result.getMetrics().get("average"));
+        assertEquals("15", result.getMetrics().get("sum"));
+        assertEquals("15", result.getMetrics().get("average"));
     }
 
     @Test
@@ -58,10 +80,10 @@ class CsvProcessorTest {
                         "amount\n0.1\n0.2\n");
 
         assertEquals(
-                new BigDecimal("0.3"),
+                "0.3",
                 result.getMetrics().get("sum"));
         assertEquals(
-                new BigDecimal("0.15"),
+                "0.15",
                 result.getMetrics().get("average"));
     }
 
@@ -71,13 +93,14 @@ class CsvProcessorTest {
                 new CsvProcessor().process(
                         "amount\n1e308\n1e308\n");
 
-        assertEquals(
-                0,
-                new BigDecimal("2e308").compareTo(
-                        (BigDecimal) result.getMetrics().get("sum")));
-        assertEquals(
-                0,
-                new BigDecimal("1e308").compareTo(
-                        (BigDecimal) result.getMetrics().get("average")));
+        assertEquals("2" + "0".repeat(308), result.getMetrics().get("sum"));
+        assertEquals("1" + "0".repeat(308), result.getMetrics().get("average"));
+    }
+
+    @Test
+    void roundsRepeatingAveragesTo34SignificantDigits() {
+        var result = new CsvProcessor().process("amount\n1\n0\n0\n");
+        assertEquals("0.3333333333333333333333333333333333",
+                result.getMetrics().get("average"));
     }
 }

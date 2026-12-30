@@ -96,6 +96,11 @@ terraform -chdir=infrastructure\terraform\processor apply -var-file=dev.tfvars
 
 This root deploys the S3-triggered Java 25 worker, the SQS-triggered failure handler, and one shared dependency Layer. Each handler has a thin application JAR while shared libraries are loaded from `java/lib` in the Layer. It also creates IAM permissions, logs, retry configuration, SQS failure destinations, and alarms for errors, duration, throttles, queue visibility, and queue age.
 
+The processor timeout defaults to 15 minutes and its configured object limit is
+1 GiB. CSV, JSONL, JSON, and text content are streamed from S3. Set the shared
+stack's `upload_cors_origin` to the exact UI origin so browsers can PUT
+presigned multipart parts and read the returned `ETag` header.
+
 The processor defaults to five reserved concurrent executions and the failure handler to two. These caps limit burst resource use but can throttle work; increase them only after measuring throughput and checking account concurrency.
 
 Alarms are visible in CloudWatch by default. To send alarm notifications, pass an existing same-region SNS topic ARN to both processor `plan` and `apply`:
@@ -136,14 +141,22 @@ docker push "${apiRepository}:$apiImageTag"
 
 Enable the API service first with a regional ACM certificate covering `api-origin.example.com`. After apply, create a DNS alias/CNAME from that hostname to the ALB output and wait for it to resolve before enabling CloudFront:
 
+OIDC variables are required: `oidc_issuer_uri`, `oidc_audience`, and optionally
+`oidc_jwks_uri`. They may point at a Keycloak realm or Cognito user pool. Use the
+API audience, not a UI client ID.
+
 ```powershell
 terraform -chdir=infrastructure\terraform\api plan -var-file=dev.tfvars `
   -var="api_service_enabled=true" `
+  -var="oidc_issuer_uri=https://identity.example.com/realms/fileprocessor" `
+  -var="oidc_audience=fileprocessor-api" `
   -var="api_image_tag=$apiImageTag" `
   -var="api_certificate_arn=arn:aws:acm:eu-central-1:123456789012:certificate/replace-me" `
   -var="api_origin_hostname=api-origin.example.com"
 terraform -chdir=infrastructure\terraform\api apply -var-file=dev.tfvars `
   -var="api_service_enabled=true" `
+  -var="oidc_issuer_uri=https://identity.example.com/realms/fileprocessor" `
+  -var="oidc_audience=fileprocessor-api" `
   -var="api_image_tag=$apiImageTag" `
   -var="api_certificate_arn=arn:aws:acm:eu-central-1:123456789012:certificate/replace-me" `
   -var="api_origin_hostname=api-origin.example.com"
@@ -158,6 +171,8 @@ $apiOriginHostname = "api-origin.example.com"
 $uiOrigin = "https://ui.example.com"
 terraform -chdir=infrastructure\terraform\api plan -var-file=dev.tfvars `
   -var="api_service_enabled=true" `
+  -var="oidc_issuer_uri=https://identity.example.com/realms/fileprocessor" `
+  -var="oidc_audience=fileprocessor-api" `
   -var="ui_cdn_enabled=true" `
   -var="api_image_tag=$apiImageTag" `
   -var="api_certificate_arn=$apiCertificateArn" `
@@ -166,6 +181,8 @@ terraform -chdir=infrastructure\terraform\api plan -var-file=dev.tfvars `
   -var="ui_origin=$uiOrigin"
 terraform -chdir=infrastructure\terraform\api apply -var-file=dev.tfvars `
   -var="api_service_enabled=true" `
+  -var="oidc_issuer_uri=https://identity.example.com/realms/fileprocessor" `
+  -var="oidc_audience=fileprocessor-api" `
   -var="ui_cdn_enabled=true" `
   -var="api_image_tag=$apiImageTag" `
   -var="api_certificate_arn=$apiCertificateArn" `
@@ -174,6 +191,8 @@ terraform -chdir=infrastructure\terraform\api apply -var-file=dev.tfvars `
   -var="ui_origin=$uiOrigin"
 
 $uiSource = "D:\IdeaProjects\fileprocessor-ui"
+# Replace public\runtime-config.json in this checkout with the deployed OIDC
+# issuer, browser client, callback URI, and backend="java" before building.
 npm --prefix $uiSource ci
 npm --prefix $uiSource run build
 $uiBucket = terraform -chdir=infrastructure\terraform\api output -raw ui_bucket_name

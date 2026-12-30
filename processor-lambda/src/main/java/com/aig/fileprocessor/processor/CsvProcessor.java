@@ -6,6 +6,7 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
 
 import java.io.StringReader;
+import java.io.Reader;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.util.Map;
@@ -20,6 +21,10 @@ public class CsvProcessor implements FileProcessor {
     @Override
     public FileProcessingResult process(
             String content) {
+        return process(new StringReader(content));
+    }
+
+    public FileProcessingResult process(Reader content) {
 
         long rowCount = 0;
         long validRows = 0;
@@ -33,8 +38,7 @@ public class CsvProcessor implements FileProcessor {
                                 .setHeader()
                                 .setSkipHeaderRecord(true)
                                 .get()
-                                .parse(
-                                        new StringReader(content))
+                                .parse(content)
         ) {
 
             for (CSVRecord record : parser) {
@@ -87,13 +91,14 @@ public class CsvProcessor implements FileProcessor {
                         "rowCount", rowCount,
                         "validRows", validRows,
                         "invalidRows", invalidRows,
-                        "sum", sum,
+                        "sum", sum.stripTrailingZeros().toPlainString(),
                         "average",
-                        validRows == 0
+                        (validRows == 0
                                 ? BigDecimal.ZERO
                                 : sum.divide(
                                         BigDecimal.valueOf(validRows),
-                                        MathContext.DECIMAL128)
+                                        MathContext.DECIMAL128))
+                                .stripTrailingZeros().toPlainString()
                 )
         );
     }

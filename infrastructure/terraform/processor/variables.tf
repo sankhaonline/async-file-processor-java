@@ -45,3 +45,14 @@ variable "failure_handler_reserved_concurrency" {
     error_message = "failure_handler_reserved_concurrency must be a positive whole number."
   }
 }
+
+variable "processor_timeout_seconds" {
+  type        = number
+  description = "Lambda timeout for streaming file processing."
+  default     = 900
+
+  validation {
+    condition     = var.processor_timeout_seconds >= 1 && var.processor_timeout_seconds <= 900
+    error_message = "processor_timeout_seconds must be between 1 and 900."
+  }
+}

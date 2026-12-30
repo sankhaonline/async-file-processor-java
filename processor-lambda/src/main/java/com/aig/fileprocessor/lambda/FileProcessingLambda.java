@@ -9,6 +9,11 @@ import com.aig.fileprocessor.model.Job;
 import com.aig.fileprocessor.model.ProcessingClaimResult;
 import com.aig.fileprocessor.processor.FileProcessor;
 import com.aig.fileprocessor.processor.FileProcessorFactory;
+import com.aig.fileprocessor.processor.CsvProcessor;
+import com.aig.fileprocessor.processor.JsonLinesProcessor;
+import com.aig.fileprocessor.processor.JsonProcessor;
+import com.aig.fileprocessor.processor.TextFileProcessor;
+import com.aig.fileprocessor.processor.ProcessingException;
 import com.aig.fileprocessor.repository.DynamoJobRepository;
 import com.aig.fileprocessor.service.JobStatusService;
 import com.aig.fileprocessor.service.S3FileService;
@@ -17,7 +22,12 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
 import java.net.URLDecoder;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public class FileProcessingLambda
         implements RequestHandler<S3Event, Void> {
@@ -25,8 +35,8 @@ public class FileProcessingLambda
     private static final int MAXIMUM_RETRIES = Integer.parseInt(
             System.getenv().getOrDefault("MAXIMUM_RETRIES", "2"));
     private static final int MAXIMUM_ATTEMPTS = MAXIMUM_RETRIES + 1;
-    private static final long PROCESSING_LEASE_SECONDS = 70;
-    private static final long DEFAULT_MAX_FILE_SIZE_BYTES = 10_485_760L;
+    private static final long PROCESSING_LEASE_SECONDS = 930;
+    private static final long DEFAULT_MAX_FILE_SIZE_BYTES = 1_073_741_824L;
 
     private static final Logger LOGGER =
             LoggerFactory.getLogger(
@@ -107,6 +117,8 @@ public class FileProcessingLambda
         String jobId =
                 extractJobId(objectKey);
 
+        String claimToken = UUID.randomUUID().toString();
+        boolean claimed = false;
         try {
 
             Job job =
@@ -130,7 +142,8 @@ public class FileProcessingLambda
                             .claimForProcessing(
                                     jobId,
                                     MAXIMUM_ATTEMPTS,
-                                    PROCESSING_LEASE_SECONDS);
+                                    PROCESSING_LEASE_SECONDS,
+                                    claimToken);
 
             if (claimResult == ProcessingClaimResult.TERMINAL) {
 
@@ -143,20 +156,45 @@ public class FileProcessingLambda
             if (claimResult == ProcessingClaimResult.IN_PROGRESS) {
                 throw new ProcessingInProgressException(jobId);
             }
+            claimed = true;
 
-            String content =
-                    readValidatedObject(bucketName, objectKey, job);
-
+            validateObject(bucketName, objectKey, job);
             FileProcessor processor =
                     processorFactory.getProcessor(
                             objectKey);
 
-            FileProcessingResult result =
-                    processor.process(content);
+            FileProcessingResult result;
+            var objectStream = s3FileService.openObject(bucketName, objectKey);
+            if (objectStream == null) {
+                objectStream = new java.io.ByteArrayInputStream(
+                        s3FileService.readObject(bucketName, objectKey)
+                                .getBytes(StandardCharsets.UTF_8));
+            }
+            try (Reader reader = new InputStreamReader(
+                    objectStream,
+                    StandardCharsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT))) {
+                if (processor instanceof CsvProcessor csvProcessor) {
+                    result = csvProcessor.process(reader);
+                } else if (processor instanceof JsonLinesProcessor jsonLinesProcessor) {
+                    result = jsonLinesProcessor.process(reader);
+                } else if (processor instanceof JsonProcessor jsonProcessor) {
+                    result = jsonProcessor.process(reader);
+                } else if (processor instanceof TextFileProcessor textProcessor) {
+                    result = textProcessor.process(reader);
+                } else {
+                    result = processor.process(
+                            java.nio.CharBuffer.wrap(s3FileService.readObject(bucketName, objectKey)).toString());
+                }
+            } catch (IOException exception) {
+                throw new ProcessingException("File processing failed", exception);
+            }
 
             jobStatusService.markDone(
                     jobId,
-                    result);
+                    result,
+                    claimToken);
 
             LOGGER.info(
                     "Processing completed successfully. jobId={}",
@@ -173,11 +211,16 @@ public class FileProcessingLambda
 
             try {
 
-                jobStatusService
+                if (claimed) {
+                    jobStatusService
                         .recordProcessingFailure(
                                 jobId,
-                                exception.getMessage(),
-                                MAXIMUM_ATTEMPTS);
+                                exception.getMessage() == null
+                                        ? exception.getClass().getSimpleName()
+                                        : exception.getMessage(),
+                                MAXIMUM_ATTEMPTS,
+                                claimToken);
+                }
 
             } catch (Exception statusException) {
 
@@ -200,7 +243,7 @@ public class FileProcessingLambda
 
     }
 
-    private String readValidatedObject(
+    private void validateObject(
             String bucketName,
             String objectKey,
             Job job) {
@@ -218,7 +261,6 @@ public class FileProcessingLambda
             throw new IllegalArgumentException(
                     "Uploaded object size does not match the declared file size");
         }
-        return s3FileService.readObject(bucketName, objectKey);
     }
 
     private String extractJobId(
