@@ -1,9 +1,12 @@
 package com.aig.fileprocessor.validation;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.web.multipart.MultipartFile;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class FileValidatorTest {
 
@@ -68,5 +71,47 @@ class FileValidatorTest {
                         "../input.csv",
                         "text/csv",
                         1));
+    }
+
+    @Test
+    void validatesMultipartFilePresenceAndMetadata() {
+        FileValidator validator = new FileValidator(10);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validate(null));
+
+        MultipartFile empty = mock(MultipartFile.class);
+        when(empty.isEmpty()).thenReturn(true);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validate(empty));
+
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.isEmpty()).thenReturn(false);
+        when(file.getOriginalFilename()).thenReturn("input.JSON");
+        when(file.getContentType()).thenReturn("application/json");
+        when(file.getSize()).thenReturn(10L);
+        assertDoesNotThrow(() -> validator.validate(file));
+    }
+
+    @Test
+    void rejectsMissingMetadataAndUnsupportedContentTypes() {
+        FileValidator validator = new FileValidator(10);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validateMetadata(null, "text/csv", 1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validateMetadata("input.csv", null, 1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validateMetadata(
+                        "input.csv",
+                        "application/x-unknown",
+                        1));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> validator.validateMetadata("input.csv", "text/csv", 0));
     }
 }

@@ -12,7 +12,7 @@
 | Asynchronous processing | S3 events invoke a Java 25 Lambda processor |
 | Job tracking | Spring Boot API and Angular UI report `PENDING`, `PROCESSING`, `DONE`, or `FAILED` |
 | Safe upload retries | The UI sends `X-Idempotency-Key` and reuses it when retrying the same selected file |
-| AWS deployment | API and Angular SSR UI run as separate ECS Fargate services |
+| AWS deployment | API runs on ECS Fargate; the prerendered Angular UI is served from private S3 through CloudFront |
 | Local development | Docker runs S3Mock and DynamoDB Local; no AWS account is needed |
 
 ## Architecture
@@ -21,15 +21,15 @@
 
 | Component | Role |
 |---|---|
-| Angular SSR UI | Uploads files and polls for job status |
+| Angular static UI | Uploads files and polls for job status |
 | Spring Boot API | Validates uploads, stores files and job records, and serves job status |
 | Amazon S3 | Stores uploaded files and emits object-created events |
 | Amazon DynamoDB | Stores job status, results, retry metadata, and idempotency mappings |
 | Java Lambda | Processes files asynchronously |
 | Amazon SQS | Receives exhausted processing failures for handling |
-| ECS Fargate and ALB | Host the UI and API behind one HTTPS endpoint |
+| ECS Fargate and ALB | Host the API; CloudFront serves static UI assets and proxies API paths |
 
-The ALB serves the UI by default and routes `/files` and `/jobs` requests to the API. An HTTP API Gateway can optionally proxy to the ALB.
+CloudFront serves the static UI from a private S3 bucket and routes `/files` and `/jobs` through HTTPS to the API ALB. The UI and API use the same browser origin. An HTTP API Gateway can optionally proxy to the ALB.
 
 - Editable diagram: [architecture.dot](docs/architecture.dot)
 - Text architecture and component diagrams: [architecture-diagram.md](.github/modernize/assessment/engines/facts/architecture-diagram.md)
@@ -121,7 +121,7 @@ The API persists the job before writing the S3 object so the processor can find 
 | S3 events and Lambda | Uploads do not wait for processing; retries are independent | Delivery is at least once, so the processor uses conditional claims and leases |
 | DynamoDB single table | Strongly consistent job lookups and atomic idempotency creation | Less relational; records and keys have no automatic expiration |
 | In-memory file processing | Simple processing for small files | Not designed for large files or high-throughput workloads |
-| ECS Fargate for UI and API; Lambda for processing | Managed compute without Kubernetes | ALB and NAT gateway incur ongoing charges |
+| ECS Fargate for API, S3/CloudFront for UI, Lambda for processing | Managed compute and static edge delivery | ALB, NAT gateway, and CloudFront incur ongoing charges |
 
 ## Run locally
 
@@ -188,7 +188,7 @@ npm install
 npm start
 ```
 
-The UI listens on `http://localhost:4200` and uses `public/runtime-config.json` for its API URL.
+The UI listens on `http://localhost:4200`; the Angular development-server proxy forwards `/files` and `/jobs` to `http://localhost:8080`.
 
 ### Step 6: Verify the stack and upload a sample
 
@@ -224,22 +224,22 @@ Terraform uses separate roots and state keys for shared storage, processing, and
 | `async-file-processor` | Maven reactor only | Aggregates modules for builds |
 | `common` | Shared Maven JAR | Used by the API and processor |
 | `api-service` | ECS Fargate | Spring API; uses S3 and DynamoDB |
-| `fileprocessor-ui` | ECS Fargate | Angular SSR UI behind the shared ALB |
+| `fileprocessor-ui` | Private S3 and CloudFront | Prerendered static UI with same-origin API path routing |
 | `processor-lambda` | AWS Lambda, Java 25 | Processes S3 events; routes exhausted failures to SQS |
 | `failure-handler-lambda` | AWS Lambda, Java 25 | Marks jobs failed after processor retries are exhausted |
 | `lambda-common` | Maven library | Shared Lambda-specific DynamoDB repository behavior |
 | `lambda-layer` | Lambda Layer | Packages shared Java runtime dependencies under `java/lib` |
 
-Both ECS services run in private subnets behind one public HTTPS ALB. The ALB serves the UI by default and routes `/files` and `/jobs` to Spring. The Angular container uses `API_URL=/` for same-origin requests.
+The API runs in a private ECS Fargate task behind a public HTTPS ALB. CloudFront serves the static UI from a private S3 bucket and forwards `/files` and `/jobs` to the ALB over HTTPS. This retains same-origin browser requests without a UI container.
 
 ### Deployment prerequisites and limits
 
 - Terraform **1.10 or later**, Docker, AWS CLI, JDK 25, Maven, Node.js, and npm.
 - AWS credentials with permission to deploy the resources. Use the same account and region for all Terraform roots.
-- An ACM certificate in the deployment region is required for the HTTPS ALB.
-- The API root creates both ECR repositories. ECS, VPC, and ALB creation are opt-in; enabling the UI requires the API service.
+- A regional ACM certificate for the API origin hostname and a separate `us-east-1` ACM certificate for the CloudFront UI hostname are required when deploying the full stack.
+- The API root creates the API ECR repository. ECS, VPC, and ALB creation are opt-in; enabling the UI CDN requires the API service.
 - GitHub Actions validates builds/tests and dependency vulnerabilities; deployment itself remains operator-run and has no automated promotion or rollback workflow. One task per enabled service and one shared NAT gateway are the defaults. This is not an autoscaling or AZ-resilient configuration.
-- ALB and NAT gateway charges continue while deployed.
+- ALB, NAT gateway, and CloudFront charges continue while deployed; the static UI does not require an always-running Fargate task.
 - The optional API Gateway HTTP API proxies to the ALB origin. It has a 10 MB payload quota and 30-second integration timeout; see [AWS HTTP API quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html).
 
 See the [Terraform deployment guide](infrastructure/terraform/README.md) for bootstrap, deployment, monitoring, notifications, and teardown.

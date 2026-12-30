@@ -4,7 +4,7 @@
 
 This document records the significant architecture, packaging, infrastructure, and operational decisions for the Java implementation of the asynchronous file processor. It describes the implementation as it exists now, including deliberate compromises. It is not a claim that the system is production-ready without additional security, availability, retention, and operational work.
 
-The Java implementation is paired with the Angular SSR UI in `fileprocessor-ui`. The Node.js project provides a behavior-compatible alternative backend and retains its own design record.
+The Java implementation is paired with the prerendered static Angular UI in `fileprocessor-ui`. The Node.js project provides a behavior-compatible alternative backend and retains its own design record.
 
 ## Architecture summary
 
@@ -13,8 +13,11 @@ Browser
   |
   v
 Application Load Balancer
-  |-- /files, /jobs --> Spring Boot API on ECS Fargate
-  `-- other paths ----> Angular SSR UI on ECS Fargate
+  `-- HTTPS API origin --> Spring Boot API on ECS Fargate
+
+CloudFront
+  |-- default paths ----> private S3 bucket with prerendered Angular UI
+  `-- /files, /jobs ----> HTTPS API origin through the ALB
 
 Spring Boot API --> S3 uploads bucket
       |             |
@@ -39,8 +42,8 @@ API Gateway is optional. It can proxy an existing HTTPS origin but is not requir
 | Area | Decision | Main reason | Main trade-off |
 |---|---|---|---|
 | Synchronous API | Spring Boot 3.5 on ECS Fargate | Long-lived HTTP container, framework ecosystem, familiar deployment model | Runs continuously and incurs compute/network cost |
-| UI hosting | Angular SSR on a separate Fargate service | Preserves SSR and keeps UI/API ownership and releases independent | Requires a second image and container service |
-| Request routing | One public ALB for UI and API | Same-origin browser requests and one TLS/ingress endpoint | ALB is an always-on cost; HTTP is redirected to HTTPS |
+| UI hosting | Prerendered Angular files in private S3 behind CloudFront | No runtime UI server for this browser-interactive app; same-origin API paths at the edge | Requires CloudFront/S3 deployment and cache invalidation |
+| API ingress | HTTPS ALB origin behind CloudFront | Preserves the existing ECS API and TLS to the origin | ALB, NAT, and Fargate API costs remain |
 | Upload storage | Amazon S3 | Durable object storage and native object-created notifications | At-least-once event delivery requires idempotent processing |
 | Job storage | DynamoDB single table | Low operational overhead, predictable key access, atomic transactions | Different items share one table; retention is enforced asynchronously by TTL |
 | File processing | Lambda rather than ECS | Event-driven workload with intermittent invocation and managed retry support | Cold starts and Lambda execution/package limits |
@@ -196,47 +199,46 @@ AWS receives two independent thin handler JARs. Both functions attach one shared
 
 A Layer adds a fourth Maven module, a ZIP assembly, and version coordination. Lambda resolves the function JAR plus the Layer as one runtime classpath, so the application and Layer must be deployed compatibly. Layers reduce package duplication; they do not guarantee faster cold starts and are not a substitute for cold-start measurement.
 
-## 7. Run the API and UI on ECS Fargate
+## 7. Run the API on ECS Fargate and serve the UI statically
 
 ### Decision
 
-Spring Boot and Angular SSR run as separate ECS Fargate services. Tasks run in private subnets. ECS pulls images from immutable, scan-on-push ECR repositories without automatic expiration; this avoids deleting images still referenced by active or rollback task definitions, but requires manual cleanup to control storage costs.
+Spring Boot runs as an ECS Fargate service in private subnets. The Angular app is prerendered at build time and deployed as static files to a private S3 bucket; CloudFront serves the UI and forwards `/files` and `/jobs` to the API ALB over HTTPS.
 
 ### Rationale
 
-- Both Spring and Angular SSR are container-friendly long-lived HTTP processes.
-- Fargate removes host provisioning, patching, and cluster-node scaling from this project.
-- Separate services preserve independent deployment, memory/CPU settings, and health checks.
-- ECR immutable tags make a deployed image version reproducible and avoid silently replacing a tag.
+- Fargate removes host provisioning, patching, and cluster-node scaling for the long-lived Spring API.
+- Static hosting avoids a continuously billed UI task for a client-interactive page that does not need request-time rendering.
+- CloudFront and same-origin API path routing keep UI delivery separate from API compute without introducing browser CORS for the normal path.
+- The API ECR repository retains immutable tags and scan-on-push.
 
 ### Alternatives considered
 
 - **Run the API on EC2 or ECS EC2:** gives more infrastructure control but requires host patching/capacity management and is excessive for this reference system.
 - **Put the Spring API behind Lambda/API Gateway:** multipart uploads, Spring startup, and container behavior would need redesign; the Java application is currently optimized as a conventional HTTP service.
-- **Host the Angular app as static S3/CloudFront files:** is cheaper for a client-only build but is incompatible with the selected Angular SSR service.
-- **One combined API/UI container:** simplifies deployment count but couples unrelated release and scaling lifecycles.
+- **Run the UI on Fargate:** rejected because the UI is prerendered and has no request-time server behavior.
+- **One combined API/UI container:** would add static serving to the API image and couple UI/API release lifecycles.
 
 ### Trade-offs
 
-Fargate tasks are continuously billed while desired count is nonzero. The defaults are intentionally small—one task per service—but do not provide autoscaling or multi-task high availability. ECS, VPC, ALB, and API/UI services are opt-in through Terraform variables to keep a storage/processing-only deployment inexpensive.
+The API Fargate task is continuously billed while desired count is nonzero. The default is one task and does not provide autoscaling or multi-task high availability. ECS, VPC, ALB, and CloudFront UI resources are opt-in through Terraform variables.
 
 ## 8. Share one public Application Load Balancer
 
 ### Decision
 
-A public ALB serves the browser. `/files` and `/jobs` route to Spring Boot; all other paths route to Angular SSR. The ALB health check calls the API target directly and is not a public path rule. Port 80 redirects to HTTPS, and the HTTPS listener requires an ACM certificate in the same region.
+A public ALB serves as the HTTPS origin for the API. CloudFront serves the UI from private S3 and routes `/files` and `/jobs` to the ALB; the ALB forwards requests to Spring Boot. The ALB health check calls the API target directly. Port 80 redirects to HTTPS.
 
 ### Rationale
 
-- One DNS name and one TLS certificate serve the browser application and API.
-- Browser calls are same-origin, avoiding a second public origin and CORS requirement.
-- ALB path routing is simpler than running a second ingress endpoint.
-- ALB health checks reflect service health independently.
+- CloudFront provides one browser-facing HTTPS hostname for static UI and API requests.
+- CloudFront connects to a distinct API-origin hostname over HTTPS, with an ACM certificate on the ALB.
+- ALB health checks reflect API service health independently.
 
 ### Alternatives considered
 
-- **Separate API and UI load balancers:** would add cost and CORS/origin management without a current requirement.
-- **CloudFront:** could provide edge delivery, but adds distribution and cache behavior not needed to validate this application.
+- **Separate API and UI load balancers:** would add cost and unnecessary browser origin management.
+- **Serving UI from the ALB:** would require a running UI service or bundling frontend files into the API deployment.
 
 ### Trade-offs
 
@@ -279,7 +281,7 @@ Terraform is divided into:
 1. `bootstrap`: remote-state bucket.
 2. `shared`: uploads bucket and jobs table.
 3. `processor`: Lambda functions, Layer, queues, event wiring, roles, logs, and alarms.
-4. `api`: ECR, optional ECS/VPC/ALB, and optional API Gateway.
+4. `api`: API ECR, optional ECS/VPC/ALB, optional S3/CloudFront UI delivery, and optional API Gateway.
 
 The application roots read shared outputs through an S3-backed Terraform remote state.
 
@@ -300,18 +302,18 @@ Apply and teardown order must be coordinated. Resource names and remote-state co
 
 - Each Lambda has a separate IAM role and narrow service permissions.
 - The ECS API task role is separate from the ECS execution role.
-- ECS API/UI containers run as non-root with read-only root filesystems; each task has an ephemeral writable `/tmp` scratch volume for runtime temporary files.
+- The ECS API container runs as non-root with a read-only root filesystem and an ephemeral writable `/tmp` scratch volume.
 - S3 public access is blocked.
 - ECR tags are immutable and scan-on-push is enabled.
 - CloudWatch log retention is 14 days.
-- CloudWatch alarms cover Lambda errors, duration, throttles, visible queue messages, failure-queue age, ALB/API/UI 5xx responses, target health, and ECS API/UI CPU and memory.
+- CloudWatch alarms cover Lambda errors, duration, throttles, visible queue messages, failure-queue age, ALB/API 5xx responses, API target health, and ECS API CPU and memory.
 - The ALB writes access logs to an encrypted private S3 bucket retained for 30 days.
 - The uploads bucket permits TLS-only access.
 - SNS notifications are optional and use an existing topic rather than provisioning one.
 - Incoming `X-Correlation-Id` values are trimmed and accepted only when they contain 1–128 ASCII letters, digits, periods, underscores, or hyphens; other values are replaced with a generated UUID before being echoed or logged. This bounds and sanitizes a client-controlled diagnostic field, at the cost of not preserving arbitrary upstream trace identifiers.
 - Production application logging is INFO and AWS SDK logging is WARN; local profile logging is DEBUG.
 - Swagger and OpenAPI are disabled by default and enabled only in the local profile. The public ALB also returns 404 for documentation routes as defense in depth, including API-only deployments.
-- API and UI responses include baseline security headers; CSP is limited to `frame-ancestors 'none'` to avoid breaking Angular SSR scripts. HSTS is sent by the HTTPS-facing production path.
+- The API provides its baseline response security headers; CloudFront enforces HTTPS for the UI.
 - Java application log messages use job IDs rather than upload filenames or S3 object keys.
 
 ### Known gaps
@@ -336,7 +338,7 @@ The Java API's catch-all exception handler currently returns a generic 500 witho
 - ALB logs expire after 30 days.
 - The ALB log bucket is not force-emptied by default during Terraform destroy; an explicit opt-in is required to delete retained logs early.
 - The optional account-wide monthly AWS Budget is disabled by default; enable it once per account with an owner-selected threshold and notification address.
-- The Node API and Angular/Java images run as non-root users.
+- The Node API and Java API images run as non-root users.
 
 ### Trade-offs
 
@@ -379,27 +381,13 @@ This design reduces API bandwidth and memory usage but introduces presigned URL 
 
 ## Frequently asked questions
 
-### Why use an Angular SSR server instead of pure SSG?
+### Does this UI need runtime SSR?
 
-The Angular project is **SSR-capable**, but its route policy currently sets all routes to `RenderMode.Prerender`. The initial page output is therefore generated at build time, similar to SSG. A Node/Express server is still retained because it must:
-
-- serve the browser bundle and prerendered output,
-- expose `/healthz` for ECS/ALB health checks, and
-- generate `/runtime-config.json` from the `API_URL` environment variable without rebuilding the image.
-
-Pure static hosting with S3/CloudFront would be reasonable if the runtime-config requirement were replaced by build-time configuration or a separate configuration endpoint. The current container model allows one immutable UI image to be promoted between environments.
+No. The UI is a browser-driven upload and job-status experience; it has no SEO or request-time data-rendering requirement. Angular prerenders the route during the build, then the static output is served from private S3 through CloudFront. API requests use same-origin `/files` and `/jobs` paths, so the UI needs no Express runtime or environment-specific API URL.
 
 ### Why is there Node.js in the Java architecture at all?
 
-Node.js is used only to run the Angular SSR/prerender server. The business API and file processor remain Java/Spring Boot. Angular's build and server tooling is JavaScript-based even when the backend is Java.
-
-### Why must `NG_ALLOWED_HOSTS` be configured for production?
-
-Angular's server validates incoming host headers before rendering/serving a route. Build-time allowlisting is limited to local development hosts, so Terraform passes `ui_allowed_hosts` to the UI container as `NG_ALLOWED_HOSTS`. The task definition has a precondition requiring the hostname from `ui_origin` to be included. This prevents a production ALB or custom domain from being rejected as an unapproved host; wildcard `*` is not used.
-
-### Why host the Angular UI on ECS Fargate instead of S3 and CloudFront?
-
-ECS Fargate preserves the existing SSR-capable Express server and supports runtime configuration and server health endpoints. S3 and CloudFront would generally be cheaper and simpler for static output, and should be reconsidered if runtime server features are removed. It is not chosen because the UI needs SSR-generated business data; the application is currently primarily browser-interactive.
+Node.js is required for Angular build tooling, but not as a deployed UI server. The business API and file processor remain Java/Spring Boot and Lambda workloads.
 
 ### Do we need both Spring Boot and Lambda?
 

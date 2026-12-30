@@ -15,15 +15,30 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FileProcessingLambdaTest {
+
+    @Test
+    void ignoresNullAndEmptyEvents() {
+        JobStatusService jobStatusService = mock(JobStatusService.class);
+        FileProcessingLambda lambda = new FileProcessingLambda(
+                mock(S3FileService.class),
+                jobStatusService,
+                mock(FileProcessorFactory.class));
+
+        assertNull(lambda.handleRequest(null, null));
+        assertNull(lambda.handleRequest(new S3Event(List.of()), null));
+        verify(jobStatusService, never()).getJob(anyString());
+    }
 
     @Test
     void malformedObjectKeyErrorDoesNotExposeTheKey() {
@@ -138,5 +153,162 @@ class FileProcessingLambdaTest {
                 NullPointerException.class,
                 () -> lambda.handleRequest(event, null));
         verify(jobStatusService).markDone("job-2", result);
+    }
+
+    @Test
+    void skipsTerminalJobsAndRejectsAnActiveProcessingLease() {
+        JobStatusService terminalService = mock(JobStatusService.class);
+        Job terminalJob = new Job();
+        terminalJob.setCorrelationId("corr");
+        when(terminalService.getJob("job-1")).thenReturn(terminalJob);
+        when(terminalService.claimForProcessing(
+                eq("job-1"),
+                eq(3),
+                anyLong()))
+                .thenReturn(ProcessingClaimResult.TERMINAL);
+        S3FileService terminalS3 = mock(S3FileService.class);
+        FileProcessingLambda terminalLambda = new FileProcessingLambda(
+                terminalS3,
+                terminalService,
+                mock(FileProcessorFactory.class));
+
+        assertNull(terminalLambda.handleRequest(
+                new S3Event(List.of(record("job-1/input.csv", 10L))),
+                null));
+        verify(terminalS3, never()).getObjectSize(anyString(), anyString());
+
+        JobStatusService activeService = mock(JobStatusService.class);
+        Job activeJob = new Job();
+        activeJob.setCorrelationId("corr");
+        when(activeService.getJob("job-2")).thenReturn(activeJob);
+        when(activeService.claimForProcessing(
+                eq("job-2"),
+                eq(3),
+                anyLong()))
+                .thenReturn(ProcessingClaimResult.IN_PROGRESS);
+        FileProcessingLambda activeLambda = new FileProcessingLambda(
+                mock(S3FileService.class),
+                activeService,
+                mock(FileProcessorFactory.class));
+
+        var exception = assertThrows(
+                RuntimeException.class,
+                () -> activeLambda.handleRequest(
+                        new S3Event(List.of(record("job-2/input.csv", 10L))),
+                        null));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "Job is still processing: job-2",
+                exception.getMessage());
+        verify(activeService, never()).recordProcessingFailure(
+                anyString(),
+                anyString(),
+                org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void rejectsInvalidAndMismatchedS3ObjectSizes() {
+        assertSizeRejected(0L, 10L);
+        assertSizeRejected(11L, 10L);
+        assertSizeRejected(10L, 9L);
+        assertSizeRejected(10_485_761L, 10_485_761L);
+    }
+
+    @Test
+    void rethrowsProcessingFailureEvenWhenFailureStatusCannotBeSaved() {
+        JobStatusService jobStatusService = mock(JobStatusService.class);
+        Job job = new Job();
+        job.setCorrelationId("corr");
+        when(jobStatusService.getJob("job-1")).thenReturn(job);
+        when(jobStatusService.claimForProcessing(
+                eq("job-1"),
+                eq(3),
+                anyLong()))
+                .thenReturn(ProcessingClaimResult.CLAIMED);
+        S3FileService s3FileService = mock(S3FileService.class);
+        when(s3FileService.getObjectSize("bucket", "job-1/input.csv"))
+                .thenThrow(new IllegalStateException("S3 unavailable"));
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("status unavailable"))
+                .when(jobStatusService)
+                .recordProcessingFailure(eq("job-1"), anyString(), eq(3));
+        FileProcessingLambda lambda = new FileProcessingLambda(
+                s3FileService,
+                jobStatusService,
+                mock(FileProcessorFactory.class));
+
+        var exception = assertThrows(
+                IllegalStateException.class,
+                () -> lambda.handleRequest(
+                        new S3Event(List.of(
+                                record("job-1/input.csv", 10L))),
+                        null));
+
+        assertEquals("S3 unavailable", exception.getMessage());
+        verify(jobStatusService).recordProcessingFailure(
+                eq("job-1"),
+                eq("S3 unavailable"),
+                eq(3));
+    }
+
+    private static void assertSizeRejected(
+            long actualSize,
+            long declaredSize) {
+        JobStatusService jobStatusService = mock(JobStatusService.class);
+        Job job = new Job();
+        job.setCorrelationId("corr");
+        job.setFileSizeBytes(declaredSize);
+        when(jobStatusService.getJob("job-1")).thenReturn(job);
+        when(jobStatusService.claimForProcessing(
+                eq("job-1"),
+                eq(3),
+                anyLong()))
+                .thenReturn(ProcessingClaimResult.CLAIMED);
+        S3FileService s3FileService = mock(S3FileService.class);
+        when(s3FileService.getObjectSize("bucket", "job-1/input.csv"))
+                .thenReturn(actualSize);
+        FileProcessingLambda lambda = new FileProcessingLambda(
+                s3FileService,
+                jobStatusService,
+                mock(FileProcessorFactory.class));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> lambda.handleRequest(
+                        new S3Event(List.of(
+                                record("job-1/input.csv", declaredSize))),
+                        null));
+        verify(jobStatusService).recordProcessingFailure(
+                eq("job-1"),
+                anyString(),
+                eq(3));
+    }
+
+    private static S3EventNotification.S3EventNotificationRecord record(
+            String objectKey,
+            Long size) {
+        S3EventNotification.S3Entity s3Entity =
+                new S3EventNotification.S3Entity(
+                        "1.0",
+                        new S3EventNotification.S3BucketEntity(
+                                "bucket",
+                                null,
+                                "arn:aws:s3:::bucket"),
+                        new S3EventNotification.S3ObjectEntity(
+                                objectKey,
+                                size,
+                                "etag",
+                                "version",
+                                "sequencer"),
+                        "configuration");
+        return new S3EventNotification.S3EventNotificationRecord(
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                s3Entity,
+                null);
     }
 }
