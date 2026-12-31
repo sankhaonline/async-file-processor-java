@@ -357,7 +357,7 @@ resource "aws_cloudwatch_metric_alarm" "processor_failure_queue_age" {
 
 resource "aws_cloudwatch_metric_alarm" "processor_duration" {
   alarm_name          = "${var.project_name}-${var.environment}-processor-duration"
-  alarm_description   = "Processor Lambda duration is approaching its 60-second timeout."
+  alarm_description   = "Processor Lambda duration is approaching its configured timeout."
   namespace           = "AWS/Lambda"
   metric_name         = "Duration"
   statistic           = "Maximum"

@@ -30,7 +30,7 @@
 | Amazon SQS | Receives exhausted processing failures for handling |
 | ECS Fargate and ALB | Host the API; CloudFront serves static UI assets and proxies API paths |
 
-CloudFront serves the static UI from a private S3 bucket and routes `/files` and `/jobs` through HTTPS to the API ALB. The UI and API use the same browser origin. An HTTP API Gateway can optionally proxy to the ALB.
+CloudFront serves the static UI from a private S3 bucket and routes `/files` and `/jobs` through HTTPS to the API ALB. The UI and API use the same browser origin.
 
 - Editable diagram: [architecture.dot](docs/architecture.dot)
 - Text architecture and component diagrams: [architecture-diagram.md](.github/modernize/assessment/engines/facts/architecture-diagram.md)
